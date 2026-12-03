@@ -423,6 +423,7 @@
   if (!Array.isArray(state.favs)) state.favs = [];
   if (!state.settings || typeof state.settings.eye !== 'number') state.settings = { eye: 1.6, dist: 30 };
   if (!state.settings.dist) state.settings.dist = 30;
+  if (typeof state.settings.hours !== 'boolean') state.settings.hours = true;
 
   var station = function () { return STATION_MAP[state.code]; };
 
@@ -798,6 +799,18 @@
     var seaRect = svgEl('rect', { id: 'arSeaRect', x: 0, y: 0, width: 10, height: 10, fill: 'url(#arSea)' });
     var haze = svgEl('rect', { id: 'arHaze', x: 0, y: 0, width: 10, height: 10, fill: 'url(#arSea)', opacity: '0.35' });
     var horizon = svgEl('line', { id: 'arHorizon', x1: 0, y1: 0, x2: 10, y2: 0, stroke: 'rgba(220,240,255,0.35)', 'stroke-width': 1 });
+    /* 시간별 예상 수위 점선 — 매 프레임 새로 만들지 않고 풀(pool)을 돌려 쓴다 */
+    var hourG = svgEl('g', { id: 'arHours' });
+    var hourPool = [];
+    for (var hp = 0; hp < 14; hp++) {
+      var hg = svgEl('g', { display: 'none' });
+      var hl = svgEl('line', { x1: 0, y1: 0, x2: 0, y2: 0, stroke: 'rgba(53,224,214,0.7)', 'stroke-width': 1.3, 'stroke-dasharray': '6 6' });
+      var hb = svgEl('rect', { x: 0, y: 0, width: 60, height: 18, rx: 9, fill: 'rgba(3,12,24,0.8)', stroke: 'rgba(53,224,214,0.5)' });
+      var ht = svgEl('text', { x: 0, y: 0, fill: '#effcff', 'font-size': '10.5', 'font-family': 'Pretendard, sans-serif', 'font-weight': '800', 'letter-spacing': '0.01em' });
+      hg.appendChild(hl); hg.appendChild(hb); hg.appendChild(ht);
+      hourG.appendChild(hg);
+      hourPool.push({ g: hg, l: hl, b: hb, t: ht });
+    }
     var contourG = svgEl('g', { id: 'arContours' });
     var sandRect = svgEl('rect', { id: 'arSand', x: 0, y: 0, width: 10, height: 0, fill: 'rgba(56,44,34,0.55)' });
     var waterPath = svgEl('path', { id: 'arWaterPath', d: '', fill: 'url(#arWater)' });
@@ -819,6 +832,7 @@
     var deltaText = svgEl('text', { id: 'arDeltaText', x: 0, y: 0, fill: '#eafcff', 'font-size': '11.5', 'font-family': 'Pretendard, sans-serif', 'font-weight': '800', 'text-anchor': 'middle' });
     var deltaBg = svgEl('rect', { id: 'arDeltaBg', x: 0, y: 0, width: 70, height: 20, rx: 10, fill: 'rgba(4,14,26,0.8)', stroke: 'rgba(53,224,214,0.45)' });
     var selTag = svgEl('text', { id: 'arSelTag', x: 0, y: 0, fill: '#9ff7ef', 'font-size': '10.5', 'font-family': 'Pretendard, sans-serif', 'font-weight': '800' });
+    var selTagBg = svgEl('rect', { id: 'arSelTagBg', x: 0, y: 0, width: 80, height: 18, rx: 9, fill: 'rgba(3,14,26,0.86)', stroke: 'rgba(120,250,235,0.55)' });
 
     svg.appendChild(skyRect);
     svg.appendChild(seaRect);
@@ -829,12 +843,14 @@
     svg.appendChild(contourG);
     svg.appendChild(glowEdge);
     svg.appendChild(waveEdge);
+    svg.appendChild(hourG);
     svg.appendChild(horizon);
     svg.appendChild(nowLine);
     svg.appendChild(nowLabel);
     svg.appendChild(deltaLine);
     svg.appendChild(deltaBg);
     svg.appendChild(deltaText);
+    svg.appendChild(selTagBg);
     svg.appendChild(selTag);
 
     arEls = {
@@ -842,7 +858,8 @@
       sandRect: sandRect, ripples: ripples,
       contourG: contourG, waterPath: waterPath, waveEdge: waveEdge, glowEdge: glowEdge,
       nowLine: nowLine, nowLabel: nowLabel, deltaLine: deltaLine,
-      deltaText: deltaText, deltaBg: deltaBg, selTag: selTag,
+      deltaText: deltaText, deltaBg: deltaBg, selTag: selTag, selTagBg: selTagBg,
+      hourG: hourG, hourPool: hourPool,
       W: 0, H: 0
     };
   }
@@ -860,6 +877,7 @@
     $('setDistVal').textContent = Math.round(s.dist) + ' m';
     var cal = storeGet(K_CAL + state.code, 0);
     if (typeof cal === 'number') state.ar.calOffset = cal;
+    syncHoursBtn();
     updateARDateLabel();
     if (!arRaf) arLoop();
     startGyroIfPossible();
@@ -897,6 +915,14 @@
     var eyeAbove = s.eye - rise;               /* 지금 눈에서 수면까지 높이(m) */
     var ang = -Math.atan2(eyeAbove, Math.max(1, s.dist)) / M_PER_DEG;
     return ang + state.ar.calOffset;
+  }
+
+  function syncHoursBtn() {
+    var b = $('btnArHours');
+    if (!b) return;
+    var on = state.settings.hours !== false;
+    b.classList.toggle('is-on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
   }
 
   function updateARDateLabel() {
@@ -937,6 +963,180 @@
     $('scrubTime').textContent = pad(Math.floor(min / 60) % 24) + ':' + pad(min % 60);
   }
 
+  /* ── 시간별 예상 수위 점선 (써치패턴: 몇 시에 물이 어디쯤인지) ── */
+  var HOUR_LABEL_SIZE = 10.5;
+
+  function tideDirAt(model, ms) {
+    var a = model.heightAt(ms - 10 * 60000);
+    var b = model.heightAt(ms + 10 * 60000);
+    if (a === null || b === null) return 'flat';
+    var d = b - a;
+    if (d > 1.5) return 'up';
+    if (d < -1.5) return 'down';
+    return 'flat';
+  }
+
+  /* 글자 폭 어림값 — 매 프레임 getBBox 로 레이아웃을 강제하지 않으려고 직접 계산 */
+  function approxTextWidth(s, size) {
+    var w = 0;
+    for (var i = 0; i < s.length; i++) {
+      var ch = s.charAt(i);
+      var code = s.charCodeAt(i);
+      if (code >= 0xAC00 && code <= 0xD7A3) w += size * 1.02;
+      else if (ch === ' ') w += size * 0.32;
+      else if (ch === ':' || ch === '\u00b7' || ch === '.') w += size * 0.4;
+      else if (ch >= '0' && ch <= '9') w += size * 0.58;
+      else w += size * 0.56;
+    }
+    return w;
+  }
+
+  function hourLabelText(c) {
+    var h = Math.round(c.h) + 'cm';
+    if (c.kind === 'high') return fmtHM(c.t) + ' \uB9CC\uC870 \u00b7 ' + h;
+    if (c.kind === 'low') return fmtHM(c.t) + ' \uAC04\uC870 \u00b7 ' + h;
+    return fmtHM(c.t) + ' \u00b7 ' + h;
+  }
+
+  /* 어느 시간대를 그릴지 고른다.
+   * 조위는 실제 투영(눈높이/거리)에서 화면상 세로 폭이 좁아(하루 100px 안팎)
+   * 정시 24개를 모두 쓰면 선이 빽빽해진다. 그래서
+   *   · 만조·간조는 항상 표시
+   *   · 정시는 지금/선택 시각에 가까운 순서로 21px 이상 떨어진 것만 추가
+   *   · 라벨은 좌·우로 나눠 배치하고, 둘 다 자리가 없으면 라벨만 생략 */
+  function computeHourLayout(day, nowMs, selMs, W, H, obs) {
+    var out = [];
+    if (!arEls || !arEls.hourPool) return out;
+    if (!state.settings.hours || !day || !day.model) return out;
+
+    var model = day.model;
+    var start = keyToDate(state.ar.dateKey).getTime();
+    var end = start + DAY_MS;
+    var isToday = state.ar.dateKey === dateKey(new Date());
+
+    var cands = [];
+    for (var hh = 0; hh < 24; hh++) {
+      var t = start + hh * 3600000;
+      if (Math.abs(t - selMs) < 10 * 60000) continue;   /* 선택 시각 태그와 중복 방지 */
+      var v = model.heightAt(t);
+      if (v === null) continue;
+      var y = angleToY(waterAngleDeg(v));
+      if (y < 14 || y > H - 14) continue;
+      cands.push({ t: t, h: v, kind: 'hour', y: y });
+    }
+    var ex = (day.extremes || []).filter(function (e) { return e.t >= start && e.t < end; });
+    for (var ei = 0; ei < ex.length; ei++) {
+      var ey = angleToY(waterAngleDeg(ex[ei].h));
+      if (ey < 14 || ey > H - 14) continue;
+      cands.push({ t: ex[ei].t, h: ex[ei].h, kind: ex[ei].kind === 'high' ? 'high' : 'low', y: ey });
+    }
+    if (!cands.length) return out;
+
+    var kept = cands.filter(function (c) { return c.kind !== 'hour'; });
+    var hours = cands.filter(function (c) { return c.kind === 'hour'; })
+      .sort(function (a, b) { return Math.abs(a.t - selMs) - Math.abs(b.t - selMs); });
+    var MIN_GAP = 21;
+    for (var ci = 0; ci < hours.length; ci++) {
+      if (kept.length >= arEls.hourPool.length) break;
+      var close = false;
+      for (var ki = 0; ki < kept.length; ki++) {
+        if (Math.abs(kept[ki].y - hours[ci].y) < MIN_GAP) { close = true; break; }
+      }
+      if (!close) kept.push(hours[ci]);
+    }
+    kept.sort(function (a, b) { return a.t - b.t; });
+    if (kept.length > arEls.hourPool.length) kept.length = arEls.hourPool.length;
+
+    /* 라벨 좌·우 배치: 같은 쪽에 이미 놓인 라벨과 세로로 겹치거나 HUD 카드에 가려지면 반대쪽으로 */
+    var usedL = [], usedR = [];
+    function clash(list, y) {
+      for (var q = 0; q < list.length; q++) if (Math.abs(list[q] - y) < 18) return true;
+      return false;
+    }
+    function covered(side, c) {
+      if (!obs || !obs.length) return false;
+      var x = side === 'l' ? 8 : W - 8 - c.pw;
+      var y = c.y - 9;
+      for (var oi = 0; oi < obs.length; oi++) {
+        var r = obs[oi];
+        if (x < r.x2 + 3 && x + c.pw > r.x1 - 3 && y < r.y2 + 3 && y + 18 > r.y1 - 3) return true;
+      }
+      return false;
+    }
+    for (var pi = 0; pi < kept.length; pi++) {
+      var c = kept[pi];
+      c.text = hourLabelText(c);
+      c.pw = approxTextWidth(c.text, HOUR_LABEL_SIZE) + 15;
+      c.past = isToday && c.t < nowMs - 20 * 60000;
+    }
+    /* 자리 배정은 '선택 시각에 가까운 것'부터 — 하루 두 번의 만조처럼 높이가 비슷한 라벨이
+     * 부딪힐 때 지금 보고 있는 쪽이 살아남도록. 만조·간조를 먼저 배치한다. */
+    var order = kept.slice().sort(function (a, b) {
+      var ka = a.kind === 'hour' ? 1 : 0, kb = b.kind === 'hour' ? 1 : 0;
+      if (ka !== kb) return ka - kb;
+      return Math.abs(a.t - selMs) - Math.abs(b.t - selMs);
+    });
+    for (var qi = 0; qi < order.length; qi++) {
+      var c = order[qi];
+      var hardR = covered('r', c), hardL = covered('l', c);
+      var badR = clash(usedR, c.y) || hardR;
+      var badL = clash(usedL, c.y) || hardL;
+      var side = 'r';                     /* 기본은 오른쪽 */
+      if (badR && !badL) side = 'l';
+      else if (badR && badL) c.hideLabel = true;   /* 양쪽 다 자리가 없으면 라벨만 생략하고 선은 남긴다 */
+      c.side = side;
+      if (!c.hideLabel) (side === 'l' ? usedL : usedR).push(c.y);
+    }
+    return kept;
+  }
+
+  function paintHourLines(rows, model, W, H) {
+    if (!arEls || !arEls.hourPool) return;
+    var pool = arEls.hourPool;
+    for (var i = 0; i < pool.length; i++) pool[i].g.setAttribute('display', 'none');
+    var legend = $('hourLegend');
+    if (legend) legend.hidden = !state.settings.hours || !rows || !rows.length;
+    if (!rows || !rows.length || !model) return;
+
+    for (var k = 0; k < rows.length && k < pool.length; k++) {
+      var c = rows[k];
+      var o = pool[k];
+      var rgb;
+      if (c.kind !== 'hour') rgb = '232,242,255';
+      else {
+        var dir = tideDirAt(model, c.t);
+        rgb = dir === 'up' ? '53,224,214' : (dir === 'down' ? '255,194,71' : '150,210,235');
+      }
+      var lineA = c.past ? 0.26 : (c.kind === 'hour' ? 0.72 : 0.85);
+
+      o.g.setAttribute('display', 'inline');
+      o.l.setAttribute('x1', 0); o.l.setAttribute('x2', W);
+      o.l.setAttribute('y1', c.y); o.l.setAttribute('y2', c.y);
+      o.l.setAttribute('stroke', 'rgba(' + rgb + ',' + lineA + ')');
+      o.l.setAttribute('stroke-width', c.past ? '1' : (c.kind === 'hour' ? '1.3' : '1.6'));
+      o.l.setAttribute('stroke-dasharray', c.past ? '2 7' : '6 6');
+
+      var pw = c.pw || (approxTextWidth(c.text, HOUR_LABEL_SIZE) + 15);
+      var px = c.side === 'l' ? 8 : W - 8 - pw;
+      var py = c.y - 9;
+      if (py < 1) py = 1;
+      if (py + 18 > H - 1) py = H - 19;
+      var labelOn = !c.hideLabel;
+
+      o.b.setAttribute('display', labelOn ? 'inline' : 'none');
+      o.t.setAttribute('display', labelOn ? 'inline' : 'none');
+      o.b.setAttribute('x', px); o.b.setAttribute('y', py);
+      o.b.setAttribute('width', pw); o.b.setAttribute('height', 18);
+      o.b.setAttribute('fill', c.past ? 'rgba(3,10,20,0.55)' : 'rgba(3,12,24,0.82)');
+      o.b.setAttribute('stroke', 'rgba(' + rgb + ',' + (c.past ? 0.22 : 0.6) + ')');
+
+      o.t.setAttribute('x', px + 7.5);
+      o.t.setAttribute('y', py + 12.4);
+      o.t.setAttribute('fill', c.past ? 'rgba(205,225,245,0.6)' : '#effcff');
+      o.t.textContent = c.text;
+    }
+  }
+
   function drawAR() {
     if (!arEls || !arEls.W) return;
     var day = state.ar.day || state.day;
@@ -973,6 +1173,7 @@
       arEls.waterPath.setAttribute('d', '');
       arEls.waveEdge.setAttribute('d', '');
       arEls.glowEdge.setAttribute('d', '');
+      paintHourLines([], null, W, H);
       return;
     }
 
@@ -986,6 +1187,33 @@
 
     var yNow = angleToY(waterAngleDeg(nowLevel));
     var ySel = angleToY(waterAngleDeg(selLevel));
+
+    /* 선택 시각 태그 위치·시간별 점선 배치를 먼저 계산한다
+     * (등고선·라벨이 서로 겹치지 않게 하려고) */
+    var showNow = Math.abs(yNow - ySel) > 8;
+    var showNowLabel = Math.abs(yNow - ySel) > 26;
+    var selTxt = pad(Math.floor(state.ar.minutes / 60)) + ':' + pad(state.ar.minutes % 60) + '  ' + Math.round(selLevel) + 'cm';
+    var selW = approxTextWidth(selTxt, HOUR_LABEL_SIZE) + 17;
+    var selTagY = ySel - 8;
+    if (selTagY < 14 || selTagY > H - 4) selTagY = clamp(ySel + 18, 12, H - 6);
+    /* HUD 가 가리는 영역 — 라벨을 그 뒤에 두지 않도록 */
+    var obs = [];
+    var topRow = document.querySelector('.ar-top');
+    if (topRow) {
+      var tr = topRow.getBoundingClientRect();
+      obs.push({ x1: tr.left - stageRect.left, y1: tr.top - stageRect.top, x2: tr.right - stageRect.left, y2: tr.bottom - stageRect.top });
+    }
+    var roEl = $('arReadout');
+    if (roEl) {
+      var ro = roEl.getBoundingClientRect();
+      obs.push({ x1: ro.left - stageRect.left, y1: ro.top - stageRect.top, x2: ro.right - stageRect.left, y2: ro.bottom - stageRect.top });
+    }
+    /* 선택 시각 태그·'지금' 표시도 라벨이 비키도록 장애물로 둔다 */
+    obs.push({ x1: 10, y1: selTagY - 9, x2: 10 + selW, y2: selTagY + 9 });
+    if (showNowLabel) {
+      obs.push({ x1: 8, y1: yNow + 2, x2: 16 + approxTextWidth('지금', HOUR_LABEL_SIZE), y2: yNow + 22 });
+    }
+    var hourRows = computeHourLayout(day, nowMs, selMs, W, H, obs);
 
     /* 물과 수평선 사이의 모래톱(시뮬레이션에서만) */
     if (arEls.sandRect) {
@@ -1040,8 +1268,6 @@
     }
 
     /* 지금 수면(점선) */
-    var showNow = Math.abs(yNow - ySel) > 8;
-    var showNowLabel = Math.abs(yNow - ySel) > 26;
     arEls.nowLine.setAttribute('display', showNow ? 'inline' : 'none');
     arEls.nowLabel.setAttribute('display', showNowLabel ? 'inline' : 'none');
     if (showNow) {
@@ -1069,8 +1295,14 @@
         stroke: 'rgba(160,200,240,0.20)', 'stroke-width': 1, 'stroke-dasharray': '2 6'
       });
       arEls.contourG.appendChild(ln);
+      /* 시간별 점선·태그와 겹치는 라벨은 생략 (선은 그대로) */
+      var crowded = Math.abs(yy2 - selTagY) < 13 || Math.abs(yy2 - yNow) < 13;
+      for (var hc = 0; hc < hourRows.length && !crowded; hc++) {
+        if (hourRows[hc].side === 'l' && !hourRows[hc].hideLabel && Math.abs(hourRows[hc].y - yy2) < 16) crowded = true;
+      }
+      if (crowded) continue;
       var tg = svgEl('text', {
-        x: W - 8, y: yy2 - 4, 'text-anchor': 'end',
+        x: 8, y: yy2 + 3.4, 'text-anchor': 'start',
         fill: 'rgba(190,215,240,0.6)', 'font-size': '9.5',
         'font-family': 'Pretendard, sans-serif', 'font-weight': '700'
       });
@@ -1078,13 +1310,21 @@
       arEls.contourG.appendChild(tg);
     }
 
+    /* 시간별 예상 수위 점선 */
+    paintHourLines(hourRows, day.model, W, H);
+
     /* 선택 시각 태그 */
     arEls.selTag.setAttribute('display', 'inline');
-    var selTagY = ySel - 8;
-    if (selTagY < 14 || selTagY > H - 4) selTagY = clamp(ySel + 18, 12, H - 6);
-    arEls.selTag.setAttribute('x', 10);
-    arEls.selTag.setAttribute('y', selTagY);
-    arEls.selTag.textContent = pad(Math.floor(state.ar.minutes / 60)) + ':' + pad(state.ar.minutes % 60) + '  ' + Math.round(selLevel) + 'cm';
+    var selPy = selTagY - 9;
+    if (selPy < 1) selPy = 1;
+    if (selPy + 18 > H - 1) selPy = H - 19;
+    arEls.selTagBg.setAttribute('display', 'inline');
+    arEls.selTagBg.setAttribute('x', 10);
+    arEls.selTagBg.setAttribute('y', selPy);
+    arEls.selTagBg.setAttribute('width', selW);
+    arEls.selTag.setAttribute('x', 17);
+    arEls.selTag.setAttribute('y', selPy + 12.4);
+    arEls.selTag.textContent = selTxt;
 
     /* 지금 대비 변화량은 HUD 에 숫자로 표시 */
     var diffM = (selLevel - nowLevel) / 100;
@@ -1291,6 +1531,14 @@
 
     $('btnCamToggle').addEventListener('click', function () {
       if (state.ar.camOn) stopCamera(); else startCamera();
+    });
+
+    $('btnArHours').addEventListener('click', function () {
+      state.settings.hours = !state.settings.hours;
+      storeSet(K_SETTINGS, state.settings);
+      syncHoursBtn();
+      drawAR();
+      toast(state.settings.hours ? '시간별 예상 수위를 켰어요' : '시간별 점선을 껐어요');
     });
 
     $('btnArSettings').addEventListener('click', function () {

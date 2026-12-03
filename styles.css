@@ -516,6 +516,13 @@ input { font-family: inherit; }
 .scrub::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; background: #fff; border: 3px solid #24d3c9; }
 .scrub-ticks { display: flex; justify-content: space-between; font-size: 9.5px; color: var(--muted-2); font-weight: 700; margin-top: -2px; padding: 0 1px; }
 
+.hour-legend { display: flex; align-items: center; gap: 11px; margin-top: 5px; font-size: 10px; font-weight: 700; color: var(--muted); }
+.hour-legend[hidden] { display: none; }
+.hour-legend span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.hour-legend .hl { width: 13px; height: 0; border-top: 2px dashed rgba(53,224,214,.85); }
+.hour-legend .hl.down { border-top-color: rgba(255,194,71,.85); }
+.hour-legend .hl.past { border-top-style: dotted; border-top-color: rgba(170,205,240,.45); }
+
 .quick-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 8px; }
 .quick {
   height: 34px;
@@ -530,6 +537,7 @@ input { font-family: inherit; }
 .quick:active { background: rgba(255,255,255,.16); }
 
 .ar-tools { display: flex; gap: 6px; margin-top: 8px; }
+.ar-tools .tool { font-size: 10.5px; padding: 0 2px; }
 .tool {
   flex: 1;
   height: 32px;
