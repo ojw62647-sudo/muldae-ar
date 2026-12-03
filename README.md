@@ -3,6 +3,8 @@
 국립해양조사원 **조석예보(고·저조)** 공공데이터로 오늘의 밀물·썰물을 확인하고,
 **카메라 AR**로 "몇 시에 물이 어디까지 들어오는지"를 미리 보는 PWA(설치형 웹앱)입니다.
 
+**▶ 바로 열기: <https://ojw62647-sudo.github.io/muldae-ar/>** (폰에서 열고 "홈 화면에 추가" 하면 앱처럼 설치됩니다)
+
 - 빌드 도구 없음: 정적 파일만으로 동작 (`index.html` + `styles.css` + `app.js` + `stations.js`)
 - 외부 라이브러리 0개, 프레임워크 0개 (바닐라 JS, ES2017)
 - GitHub Pages / Netlify / Cloudflare Pages 어디든 폴더째 올리면 바로 동작
@@ -56,8 +58,13 @@ screens/                   실제 화면 캡처
 ## 배포
 
 ```bash
-# GitHub Pages (이 저장소 기준)
+# 이 저장소는 이미 배포되어 있습니다
+https://ojw62647-sudo.github.io/muldae-ar/
+
+# 다른 곳에 배포하려면
 Settings → Pages → Branch: main / (root)
+# 또는
+./tools/deploy_github.sh
 ```
 
 `index.html` 이 저장소 루트에 있으므로 `https://<user>.github.io/muldae-ar/` 로 열립니다.
@@ -65,9 +72,13 @@ Settings → Pages → Branch: main / (root)
 
 ## 화면
 
-| 지역 물때 | AR 수위 | 달력·즐겨찾기 |
-|---|---|---|
-| ![지역 물때](screens/01-tide.png) | ![AR](screens/03-ar-next-high.png) | ![달력](screens/05-calendar.png) |
+실제 배포 화면(GitHub Pages):
+
+![지역 물때](screens/06-live.png)
+
+| AR 수위 | 달력·즐겨찾기 |
+|---|---|
+| ![AR](screens/03-ar-next-high.png) | ![달력](screens/05-calendar.png) |
 
 ---
 
