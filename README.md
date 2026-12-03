@@ -36,6 +36,8 @@
 
 ## 중계 서버(Vercel) 설정
 
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fojw62647-sudo%2Fmuldae-ar&env=DATA_GO_KR_API_KEY&envDescription=%EA%B3%B5%EA%B3%B5%EB%8D%B0%EC%9D%B4%ED%84%B0%ED%8F%AC%ED%84%B8%20%EC%9D%BC%EB%B0%98%20%EC%9D%B8%EC%A6%9D%ED%82%A4&project-name=muldae-ar)
+
 Vercel 에 이 저장소를 연결하고 환경변수 한 개만 넣으면 `/api/tide` 가 살아납니다.
 
 1. <https://vercel.com/new> → GitHub 계정으로 로그인 → `ojw62647-sudo/muldae-ar` Import
