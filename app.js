@@ -1181,7 +1181,7 @@
     for (var i = 0; i < quicks.length; i++) {
       quicks[i].addEventListener('click', function (ev) {
         var jump = ev.currentTarget.getAttribute('data-jump');
-        var day = state.day;
+        var day = state.ar.day || state.day;
         if (!day || !day.extremes.length) { toast('조석 자료가 아직 없어요'); return; }
         var base = keyToDate(state.ar.dateKey).getTime();
         var target = null;
