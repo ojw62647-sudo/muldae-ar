@@ -1,0 +1,1725 @@
+/* ══════════════════════════════════════════════════════════════
+ * 물때 AR — app.js
+ * 국립해양조사원 「조석예보(고·저조)」 공공데이터 + 기기 센서 AR
+ * 의존성 없는 순수 바닐라 JS (빌드 도구 불필요)
+ * ══════════════════════════════════════════════════════════════ */
+(function () {
+  'use strict';
+
+  /* ─────────────────────────── 상수 ─────────────────────────── */
+  var API_KEY = '18206afb9c6ab5b640ef515220b1d6e929b1fdbbe1322879a479655fc18dab9b';
+  var API_BASE = 'https://apis.data.go.kr/1192136/tideFcstHghLw/GetTideFcstHghLwApiService';
+  var DAY_MS = 86400000;
+  var VFOV = 58;            /* 후면 카메라 세로 화각 가정값(도) */
+  var M_PER_DEG = Math.PI / 180;
+
+  var K_STATION = 'tidear.station.v1';
+  var K_FAVS = 'tidear.favs.v1';
+  var K_SETTINGS = 'tidear.settings.v1';
+  var K_CACHE = 'tidear.cache.v1';
+  var K_CAL = 'tidear.cal.v1';
+
+  var STATION_MAP = {};
+  (window.STATIONS || []).forEach(function (s) { STATION_MAP[s.code] = s; });
+  var REGIONS = window.STATION_REGIONS || [];
+
+  /* ─────────────────────────── 도우미 ─────────────────────────── */
+  function $(id) { return document.getElementById(id); }
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+  function round1(v) { return Math.round(v * 10) / 10; }
+
+  function dateKey(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  function keyToDate(k) {
+    var p = k.split('-');
+    return new Date(+p[0], +p[1] - 1, +p[2], 0, 0, 0, 0);
+  }
+  function parseDT(s) {
+    /* 'YYYY-MM-DD HH:MM' — Safari 호환을 위해 직접 파싱 */
+    if (!s) return null;
+    var m = String(s).trim().match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/);
+    if (!m) return null;
+    return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], 0, 0);
+  }
+  function fmtHM(ms) {
+    var d = new Date(ms);
+    return pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+  function fmtDur(ms) {
+    var min = Math.max(0, Math.round(ms / 60000));
+    var h = Math.floor(min / 60), m = min % 60;
+    if (h <= 0) return m + '분';
+    return h + '시간' + (m ? ' ' + m + '분' : '');
+  }
+  function dayName(d) { return ['일', '월', '화', '수', '목', '금', '토'][d.getDay()]; }
+  function fmtMD(d) { return (d.getMonth() + 1) + '월 ' + d.getDate() + '일'; }
+
+  function storeGet(key, def) {
+    try {
+      var raw = localStorage.getItem(key);
+      if (raw === null) return def;
+      return JSON.parse(raw);
+    } catch (e) { return def; }
+  }
+  function storeSet(key, val) {
+    try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) { /* 용량 초과 등 무시 */ }
+  }
+
+  var toastTimer = null;
+  function toast(msg) {
+    var t = $('toast');
+    if (!t) return;
+    t.textContent = msg;
+    t.hidden = false;
+    /* 강제 리플로우 후 클래스 적용 */
+    void t.offsetWidth;
+    t.classList.add('is-show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      t.classList.remove('is-show');
+      setTimeout(function () { t.hidden = true; }, 220);
+    }, 2200);
+  }
+
+  function svgEl(tag, attrs) {
+    var n = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    if (attrs) for (var k in attrs) if (attrs.hasOwnProperty(k)) n.setAttribute(k, attrs[k]);
+    return n;
+  }
+
+  /* ─────────────────────────── API + 캐시 ─────────────────────────── */
+  var memCache = {};
+  var cacheStore = null;
+  var cacheDirty = false;
+
+  function getCacheStore() {
+    if (cacheStore) return cacheStore;
+    cacheStore = storeGet(K_CACHE, {});
+    if (!cacheStore || typeof cacheStore !== 'object') cacheStore = {};
+    return cacheStore;
+  }
+  function saveCache() {
+    if (!cacheDirty) return;
+    var store = getCacheStore();
+    var keys = Object.keys(store);
+    if (keys.length > 420) {
+      /* 오래된 것부터 정리 */
+      keys.sort(function (a, b) { return (store[a].t || 0) - (store[b].t || 0); });
+      for (var i = 0; i < keys.length - 380; i++) delete store[keys[i]];
+    }
+    storeSet(K_CACHE, store);
+    cacheDirty = false;
+  }
+
+  function httpJSON(url, timeoutMs) {
+    return new Promise(function (resolve, reject) {
+      var done = false;
+      var ctrl = null;
+      try { ctrl = new AbortController(); } catch (e) { ctrl = null; }
+      var timer = setTimeout(function () {
+        if (done) return;
+        done = true;
+        if (ctrl) { try { ctrl.abort(); } catch (e2) {} }
+        reject(new Error('timeout'));
+      }, timeoutMs || 12000);
+      var opts = { cache: 'no-store' };
+      if (ctrl) opts.signal = ctrl.signal;
+      fetch(url, opts).then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      }).then(function (j) {
+        if (done) return;
+        done = true; clearTimeout(timer); resolve(j);
+      }).catch(function (err) {
+        if (done) return;
+        done = true; clearTimeout(timer); reject(err);
+      });
+    });
+  }
+
+  function normalizeItems(items) {
+    if (!items) return [];
+    if (!Array.isArray(items)) items = [items];
+    var out = [];
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      if (!it) continue;
+      var dt = parseDT(it.predcDt);
+      var h = parseFloat(it.predcTdlvVl);
+      if (!dt || isNaN(h)) continue;
+      var se = String(it.extrSe || '');
+      var kind = (se === '1' || se === '3') ? 'high' : ((se === '2' || se === '4') ? 'low' : null);
+      out.push({ t: dt.getTime(), h: h, se: se, kind: kind, name: it.obsvtrNm || '' });
+    }
+    out.sort(function (a, b) { return a.t - b.t; });
+    /* extrSe 가 비었거나 예상 밖일 때 이웃 값 비교로 보정 */
+    for (var j = 0; j < out.length; j++) {
+      if (out[j].kind) continue;
+      var prev = out[j - 1], next = out[j + 1];
+      if (prev && next) out[j].kind = (out[j].h > prev.h && out[j].h > next.h) ? 'high' : 'low';
+      else if (prev) out[j].kind = out[j].h > prev.h ? 'high' : 'low';
+      else if (next) out[j].kind = out[j].h < next.h ? 'high' : 'low';
+      else out[j].kind = 'high';
+    }
+    return out;
+  }
+
+  function fetchExtremesRaw(code, dk) {
+    var url = API_BASE +
+      '?serviceKey=' + encodeURIComponent(API_KEY) +
+      '&type=json&obsCode=' + encodeURIComponent(code) +
+      '&reqDate=' + dk.replace(/-/g, '') +
+      '&numOfRows=20&pageNo=1';
+    return httpJSON(url, 13000).then(function (j) {
+      if (!j || !j.header) throw new Error('응답 형식 오류');
+      if (j.header.resultCode !== '00') throw new Error(j.header.resultMsg || 'API 오류');
+      var body = j.body || {};
+      var wrap = body.items;
+      var items = wrap ? wrap.item : null;
+      return normalizeItems(items);
+    });
+  }
+
+  function extremesFor(code, dk) {
+    var key = code + '|' + dk;
+    if (memCache[key]) return Promise.resolve(memCache[key]);
+    var store = getCacheStore();
+    var hit = store[key];
+    var isPast = dk < dateKey(new Date());
+    var ttl = isPast ? 1000 * 60 * 60 * 24 * 20 : 1000 * 60 * 12;
+    if (hit && hit.x && (Date.now() - (hit.t || 0) < ttl)) {
+      memCache[key] = hit.x;
+      return Promise.resolve(hit.x);
+    }
+    function attempt() { return fetchExtremesRaw(code, dk); }
+    return attempt().catch(function () {
+      /* 한 번은 잠깐 쉬었다가 재시도 */
+      return new Promise(function (res) { setTimeout(res, 700); }).then(attempt);
+    }).then(function (arr) {
+      memCache[key] = arr;
+      store[key] = { t: Date.now(), x: arr };
+      cacheDirty = true;
+      saveCache();
+      return arr;
+    }).catch(function (err) {
+      /* 실패하면 예전에 받아둔 값이라도 보여준다 */
+      if (hit && hit.x) { memCache[key] = hit.x; return hit.x; }
+      throw err;
+    });
+  }
+
+  function bustTodayCache(code) {
+    var dk = dateKey(new Date());
+    delete memCache[code + '|' + dk];
+    var store = getCacheStore();
+    delete store[code + '|' + dk];
+    cacheDirty = true; saveCache();
+  }
+
+  /* ─────────────────────────── 조석 모델 ─────────────────────────── */
+  /* 고·저조 지점 사이를 코사인 보간하여 연속 조위 곡선을 만든다.
+   * (국립해양조사원 예보의 극값은 그대로 지나가고, 사이는 매끄러운 조석 곡선) */
+  function heightBetween(t, a, b) {
+    if (b.t === a.t) return a.h;
+    var u = (t - a.t) / (b.t - a.t);
+    u = clamp(u, 0, 1);
+    var s = (1 - Math.cos(Math.PI * u)) / 2;
+    return a.h + (b.h - a.h) * s;
+  }
+
+  function makeModel(extremes) {
+    var e = extremes.slice().sort(function (a, b) { return a.t - b.t; });
+    /* 같은 시각 중복 제거 */
+    var clean = [];
+    for (var i = 0; i < e.length; i++) {
+      if (clean.length && Math.abs(clean[clean.length - 1].t - e[i].t) < 60000) {
+        if (e[i].h > clean[clean.length - 1].h) clean[clean.length - 1] = e[i];
+        continue;
+      }
+      clean.push(e[i]);
+    }
+    return {
+      extremes: clean,
+      heightAt: function (ms) {
+        var n = clean.length;
+        if (!n) return null;
+        if (n === 1) return clean[0].h;
+        if (ms <= clean[0].t) return clean[0].h;
+        if (ms >= clean[n - 1].t) return clean[n - 1].h;
+        for (var k = 1; k < n; k++) {
+          if (ms <= clean[k].t) return heightBetween(ms, clean[k - 1], clean[k]);
+        }
+        return clean[n - 1].h;
+      },
+      nextAfter: function (ms, kind) {
+        for (var k = 0; k < clean.length; k++) {
+          if (clean[k].t > ms && (!kind || clean[k].kind === kind)) return clean[k];
+        }
+        return null;
+      },
+      prevBefore: function (ms) {
+        var out = null;
+        for (var k = 0; k < clean.length; k++) if (clean[k].t <= ms) out = clean[k];
+        return out;
+      }
+    };
+  }
+
+  /* 하루치(앞뒤 날 포함) 모델 로드 */
+  function loadDay(code, dk, force) {
+    var base = keyToDate(dk);
+    var prev = new Date(base.getTime() - DAY_MS);
+    var next = new Date(base.getTime() + DAY_MS);
+    if (force) bustTodayCache(code);
+    return Promise.all([
+      extremesFor(code, dateKey(prev)).catch(function () { return []; }),
+      extremesFor(code, dk).catch(function (err) { return err; }),
+      extremesFor(code, dateKey(next)).catch(function () { return []; })
+    ]).then(function (res) {
+      var todayRes = res[1];
+      if (todayRes instanceof Error) {
+        /* 오늘치 실패 → 앞뒤만으로도 모델 구성 */
+        var fallback = ([]).concat(res[0] || [], res[2] || []);
+        return { dateKey: dk, extremes: [], model: makeModel(fallback), error: todayRes };
+      }
+      var all = ([]).concat(res[0] || [], todayRes || [], res[2] || []);
+      var dayStart = base.getTime(), dayEnd = dayStart + DAY_MS;
+      var dayEx = (todayRes || []).filter(function (x) { return x.t >= dayStart && x.t < dayEnd; });
+      return { dateKey: dk, extremes: dayEx, model: makeModel(all), error: null };
+    });
+  }
+
+  /* ─────────────────────────── 달 위상 (사리·조금) ─────────────────────────── */
+  function moonAge(d) {
+    var SYN = 29.530588853;
+    var ref = Date.UTC(2000, 0, 6, 18, 14, 0);
+    var days = (d.getTime() - ref) / DAY_MS;
+    var age = days % SYN;
+    if (age < 0) age += SYN;
+    return age;
+  }
+  function tideKindOf(d) {
+    var a = moonAge(d);
+    var springDist = Math.min(Math.abs(a - 0), Math.abs(a - 14.77), Math.abs(a - 29.53));
+    var neapDist = Math.min(Math.abs(a - 7.38), Math.abs(a - 22.15));
+    if (springDist <= 2.2) return { key: 'sari', label: '사리 물때' };
+    if (neapDist <= 1.9) return { key: 'jogeum', label: '조금 물때' };
+    return { key: 'mul', label: '보통 물때' };
+  }
+  function moonName(d) {
+    var a = moonAge(d);
+    if (a < 1.8 || a > 27.7) return '삭(그믐)';
+    if (a < 5.5) return '초승달';
+    if (a < 9.2) return '상현달';
+    if (a < 13.0) return '차오르는 달';
+    if (a < 16.6) return '보름달';
+    if (a < 20.3) return '기우는 달';
+    if (a < 23.9) return '하현달';
+    return '그믐달';
+  }
+
+  /* ─────────────────────────── 앱 상태 ─────────────────────────── */
+  var state = {
+    code: storeGet(K_STATION, 'DT_0001'),
+    tab: 'tide',
+    day: null,             /* {dateKey, extremes, model, error} */
+    nowMs: Date.now(),
+    favs: storeGet(K_FAVS, []),
+    settings: storeGet(K_SETTINGS, { eye: 1.6, dist: 30 }),
+    cal: {
+      cursor: null,        /* 월 시작 Date */
+      selected: dateKey(new Date()),
+      ranges: {}           /* dk -> {min,max,range,verts} */
+    },
+    ar: {
+      dateKey: dateKey(new Date()),
+      day: null,           /* AR 에서 볼 날의 조석 모델 */
+      minutes: 0,
+      calOffset: 0,        /* 수면 보정 각도(도) */
+      calLevelCm: null,    /* 보정 기준 조위 */
+      pitch: 0,
+      offsetPitch: 0,
+      roll: 0,
+      gyro: false,
+      camOn: false,
+      camStream: null,
+      align: false,
+      dragY: 0,
+      dragStartOffset: 0,
+      dragStartCal: 0
+    }
+  };
+  if (!STATION_MAP[state.code]) state.code = (window.STATIONS && window.STATIONS[0]) ? window.STATIONS[0].code : 'DT_0001';
+  if (!Array.isArray(state.favs)) state.favs = [];
+  if (!state.settings || typeof state.settings.eye !== 'number') state.settings = { eye: 1.6, dist: 30 };
+  if (!state.settings.dist) state.settings.dist = 30;
+
+  var station = function () { return STATION_MAP[state.code]; };
+
+  /* ─────────────────────────── 화면 전환 ─────────────────────────── */
+  function setTab(tab) {
+    state.tab = tab;
+    var views = { tide: 'view-tide', ar: 'view-ar', cal: 'view-cal' };
+    Object.keys(views).forEach(function (k) {
+      var v = $(views[k]);
+      if (v) v.classList.toggle('is-active', k === tab);
+    });
+    var tabs = document.querySelectorAll('.tab');
+    for (var i = 0; i < tabs.length; i++) {
+      tabs[i].classList.toggle('is-active', tabs[i].getAttribute('data-tab') === tab);
+    }
+    if (tab === 'ar') {
+      if (!state.ar.scrubTouched && state.ar.dateKey === dateKey(new Date())) {
+        var nn = new Date();
+        state.ar.minutes = Math.floor((nn.getHours() * 60 + nn.getMinutes()) / 5) * 5;
+        syncScrubUI();
+      }
+      ensureAR();
+      requestAnimationFrame(function () { resizeAR(); });
+    }
+    if (tab === 'cal') renderCalendar();
+  }
+
+  /* ══════════════════════════ 1. 지역 물때 ══════════════════════════ */
+
+  function renderStationHeader() {
+    var s = station();
+    $('stationName').textContent = s ? s.name : '관측소';
+    $('arStationName').textContent = s ? s.name : '관측소';
+    $('stationMeta').textContent = (s ? s.region + ' · ' : '') + '국립해양조사원 조석예보';
+    $('calStationMeta').textContent = (s ? s.name : '') + ' 기준 · 국립해양조사원 조석예보';
+    var on = state.favs.indexOf(state.code) >= 0;
+    $('btnFav').classList.toggle('is-on', on);
+    $('btnFavCal').classList.toggle('is-on', on);
+  }
+
+  function renderTide() {
+    var day = state.day;
+    if (!day) return;
+    var model = day.model;
+    var nowMs = state.nowMs;
+    var d = keyToDate(day.dateKey);
+    var isToday = day.dateKey === dateKey(new Date(nowMs));
+
+    $('curveDate').textContent = fmtMD(d) + ' (' + dayName(d) + ')';
+
+    var kind = tideKindOf(d);
+    var badge = $('tideKind');
+    badge.textContent = kind.label;
+    badge.className = 'badge ' + (kind.key === 'sari' ? 'sari' : (kind.key === 'jogeum' ? 'jogeum' : ''));
+
+    $('lunarVal').textContent = moonName(d);
+    $('lunarKind').textContent = '';
+
+    if (!day.extremes.length) {
+      $('curLevel').textContent = '—';
+      $('nextEvent').textContent = '이 날의 조석 자료를 받지 못했어요. 잠시 뒤 새로고침해 주세요.';
+      $('eventList').innerHTML = '<div class="loading-row">자료 없음 · 새로고침을 눌러보세요</div>';
+      $('rangeVal').textContent = '—';
+      setTrendPill('flat', '자료 없음');
+      return;
+    }
+
+    /* 오늘의 최고/최저 */
+    var highs = day.extremes.filter(function (e) { return e.kind === 'high'; });
+    var lows = day.extremes.filter(function (e) { return e.kind === 'low'; });
+    var maxH = Math.max.apply(null, day.extremes.map(function (e) { return e.h; }));
+    var minH = Math.min.apply(null, day.extremes.map(function (e) { return e.h; }));
+    var range = maxH - minH;
+    $('rangeVal').textContent = Math.round(range);
+    $('rangeLow').textContent = '간조 ' + Math.round(minH) + 'cm';
+    $('rangeHigh').textContent = '만조 ' + Math.round(maxH) + 'cm';
+
+    var level = model.heightAt(nowMs);
+    $('curLevel').textContent = level === null ? '—' : Math.round(level);
+
+    var trend = trendAt(model, nowMs);
+    if (trend === 'up') setTrendPill('up', '밀물 중 ▲');
+    else if (trend === 'down') setTrendPill('down', '썰물 중 ▼');
+    else setTrendPill('flat', '만조·간조 무렵');
+
+    /* 다음 고·저조 */
+    var next = model.nextAfter(nowMs);
+    if (next) {
+      var label = next.kind === 'high' ? '만조' : '간조';
+      var arrow = next.kind === 'high' ? '▲' : '▼';
+      $('nextEvent').innerHTML = '다음 ' + label + '까지 <em>' + fmtDur(next.t - nowMs) + '</em>' +
+        '<span class="sep">·</span>' + fmtHM(next.t) + ' ' + Math.round(next.h) + 'cm ' + arrow;
+    } else {
+      $('nextEvent').textContent = '이 날 남은 고·저조가 없어요 (다음 날 자료를 확인하세요)';
+    }
+
+    /* 진행 바: 오늘 최저~최고 사이에서의 현재 위치 */
+    var ratio = clamp((level - minH) / Math.max(1, range), 0, 1);
+    $('rangeFill').style.width = (ratio * 100).toFixed(1) + '%';
+    $('rangeKnob').style.left = (ratio * 100).toFixed(1) + '%';
+
+    renderEvents($('eventList'), day.extremes, nowMs, false);
+    drawChart($('tideChart'), {
+      model: model,
+      extremes: day.extremes,
+      dayStart: d.getTime(),
+      nowMs: nowMs,
+      uid: 'main',
+      mini: false
+    });
+  }
+
+  function setTrendPill(kind, text) {
+    var p = $('trendPill');
+    p.className = 'pill ' + kind;
+    p.innerHTML = '<span class="pill-dot"></span>' + text;
+  }
+
+  function trendAt(model, ms) {
+    var a = model.heightAt(ms - 4 * 60000);
+    var b = model.heightAt(ms + 4 * 60000);
+    if (a === null || b === null) return 'flat';
+    var d = b - a;
+    if (d > 1.2) return 'up';
+    if (d < -1.2) return 'down';
+    return 'flat';
+  }
+
+  function renderEvents(box, extremes, nowMs, compact) {
+    if (!box) return;
+    if (!extremes.length) {
+      box.innerHTML = '<div class="loading-row">표시할 고·저조가 없어요</div>';
+      return;
+    }
+    var next = null;
+    for (var i = 0; i < extremes.length; i++) {
+      if (extremes[i].t > nowMs) { next = extremes[i]; break; }
+    }
+    var html = '';
+    for (var j = 0; j < extremes.length; j++) {
+      var e = extremes[j];
+      var isHigh = e.kind === 'high';
+      var eta = '';
+      if (next && next.t === e.t) eta = '<div class="e-eta">' + fmtDur(e.t - nowMs) + ' 뒤</div>';
+      else if (e.t <= nowMs && (j === extremes.length - 1 || extremes[j + 1].t > nowMs)) {
+        eta = '<div class="e-eta" style="color:var(--muted-2)">지난 ' + (e.kind === 'high' ? '만조' : '간조') + '</div>';
+      }
+      html += '<div class="event' + (isHigh ? '' : ' low') + (eta && next && next.t === e.t ? ' is-now' : '') + '">' +
+        '<div class="e-ico">' + (isHigh ? '▲' : '▼') + '</div>' +
+        '<div><div class="e-type">' + (isHigh ? '만조' : '간조') + '</div>' +
+        '<div class="e-time">' + fmtHM(e.t) + '</div></div>' +
+        '<div class="e-h"><b>' + Math.round(e.h) + '</b><span> cm</span>' + eta + '</div>' +
+        '</div>';
+    }
+    box.innerHTML = html;
+  }
+
+  /* ─────────────────────────── 조석 곡선 차트 ─────────────────────────── */
+  function drawChart(svg, cfg) {
+    if (!svg) return;
+    var wrap = svg.parentNode;
+    var w = Math.max(230, Math.round(wrap.clientWidth || 320));
+    var h = cfg.mini ? 148 : 176;
+    svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
+    svg.setAttribute('width', w);
+    svg.setAttribute('height', h);
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+
+    var model = cfg.model;
+    var ex = cfg.extremes || [];
+    var start = cfg.dayStart;
+    var end = start + DAY_MS;
+
+    if (!ex.length) {
+      var t0 = svgEl('text', { x: w / 2, y: h / 2, 'text-anchor': 'middle', class: 'axis-txt' });
+      t0.textContent = '자료 없음';
+      svg.appendChild(t0);
+      return;
+    }
+
+    var hs = ex.map(function (e) { return e.h; });
+    var lo = Math.min.apply(null, hs);
+    var hi = Math.max.apply(null, hs);
+    var span = Math.max(40, hi - lo);
+    var yMin = Math.max(0, lo - span * 0.22);
+    var yMax = hi + span * 0.20;
+
+    var L = 30, R = 8, T = 18, B = 20;
+    var innerW = w - L - R, innerH = h - T - B;
+
+    function X(t) { return L + ((t - start) / DAY_MS) * innerW; }
+    function Y(v) { return T + (1 - (v - yMin) / (yMax - yMin)) * innerH; }
+
+    var uid = cfg.uid || 'c';
+    var defs = svgEl('defs');
+
+    var gArea = svgEl('linearGradient', { id: 'area-' + uid, x1: '0', y1: '0', x2: '0', y2: '1' });
+    var s1 = svgEl('stop', { offset: '0%', 'stop-color': '#3ddbd9', 'stop-opacity': '0.42' });
+    var s2 = svgEl('stop', { offset: '55%', 'stop-color': '#2f6bff', 'stop-opacity': '0.14' });
+    var s3 = svgEl('stop', { offset: '100%', 'stop-color': '#2f6bff', 'stop-opacity': '0' });
+    gArea.appendChild(s1); gArea.appendChild(s2); gArea.appendChild(s3);
+    defs.appendChild(gArea);
+
+    var gLine = svgEl('linearGradient', { id: 'line-' + uid, x1: '0', y1: '0', x2: '1', y2: '0' });
+    var l1 = svgEl('stop', { offset: '0%', 'stop-color': '#3ba9ff' });
+    var l2 = svgEl('stop', { offset: '55%', 'stop-color': '#35e0d6' });
+    var l3 = svgEl('stop', { offset: '100%', 'stop-color': '#8ef7d9' });
+    gLine.appendChild(l1); gLine.appendChild(l2); gLine.appendChild(l3);
+    defs.appendChild(gLine);
+    svg.appendChild(defs);
+
+    /* 가로 그리드 + 오른쪽 높이 눈금 */
+    var gridVals = [hi, (hi + lo) / 2, lo];
+    for (var gi = 0; gi < gridVals.length; gi++) {
+      var gy = Y(gridVals[gi]);
+      svg.appendChild(svgEl('line', { x1: L, y1: gy, x2: w - R, y2: gy, class: 'grid-line' }));
+      var lab = svgEl('text', { x: 0, y: gy + 3.5, 'text-anchor': 'start', class: 'axis-txt' });
+      lab.textContent = Math.round(gridVals[gi]);
+      svg.appendChild(lab);
+    }
+
+    /* 시간 눈금 */
+    for (var hh = 0; hh <= 24; hh += 6) {
+      var tx = X(start + hh * 3600000);
+      var tl = svgEl('text', { x: tx, y: h - 6, 'text-anchor': hh === 0 ? 'start' : (hh === 24 ? 'end' : 'middle'), class: 'axis-txt' });
+      tl.textContent = hh + '시';
+      svg.appendChild(tl);
+    }
+
+    /* 곡선: 5분 간격 샘플 */
+    var pts = [];
+    var step = 5 * 60000;
+    for (var t = start; t <= end; t += step) {
+      var v = model.heightAt(t);
+      if (v === null) continue;
+      pts.push([X(t), Y(v)]);
+    }
+    if (pts.length < 2) return;
+
+    var dLine = 'M' + pts[0][0].toFixed(1) + ',' + pts[0][1].toFixed(1);
+    for (var pi = 1; pi < pts.length; pi++) dLine += 'L' + pts[pi][0].toFixed(1) + ',' + pts[pi][1].toFixed(1);
+
+    var dArea = dLine + 'L' + pts[pts.length - 1][0].toFixed(1) + ',' + (T + innerH) +
+      'L' + pts[0][0].toFixed(1) + ',' + (T + innerH) + 'Z';
+
+    svg.appendChild(svgEl('path', { d: dArea, fill: 'url(#area-' + uid + ')', class: 'area' }));
+    svg.appendChild(svgEl('path', { d: dLine, class: 'curve', stroke: 'url(#line-' + uid + ')' }));
+
+    /* 고·저조 점 + 라벨 */
+    for (var ei = 0; ei < ex.length; ei++) {
+      var e = ex[ei];
+      var cx = X(e.t), cy = Y(e.h);
+      var isHigh = e.kind === 'high';
+      svg.appendChild(svgEl('circle', {
+        cx: cx, cy: cy, r: 3.4,
+        fill: isHigh ? '#ffc247' : '#8fc6e6',
+        stroke: 'rgba(4,12,24,.75)', 'stroke-width': '1.4'
+      }));
+      var ly = isHigh ? cy - 9 : cy + 15;
+      var lbl = svgEl('text', {
+        x: clamp(cx, L + 16, w - R - 16), y: clamp(ly, 11, h - 24),
+        'text-anchor': 'middle', class: 'pt-label'
+      });
+      lbl.textContent = fmtHM(e.t);
+      svg.appendChild(lbl);
+    }
+
+    /* 현재 시각 마커 */
+    if (cfg.nowMs >= start && cfg.nowMs < end) {
+      var nx = X(cfg.nowMs);
+      svg.appendChild(svgEl('line', { x1: nx, y1: T - 6, x2: nx, y2: T + innerH, class: 'now-line' }));
+      var nv = model.heightAt(cfg.nowMs);
+      if (nv !== null) {
+        svg.appendChild(svgEl('circle', { cx: nx, cy: Y(nv), r: 4.6, fill: '#ffffff', stroke: '#24d3c9', 'stroke-width': '2.4' }));
+      }
+    }
+  }
+
+  function bindChartTip() {
+    var wrap = $('tideChart').parentNode;
+    var tip = $('chartTip');
+    var svg = $('tideChart');
+    function move(ev) {
+      var day = state.day;
+      if (!day || !day.extremes.length) return;
+      var rect = svg.getBoundingClientRect();
+      var px = (ev.touches ? ev.touches[0].clientX : ev.clientX) - rect.left;
+      var py = (ev.touches ? ev.touches[0].clientY : ev.clientY) - rect.top;
+      var w = rect.width || 1;
+      var L = 30, R = 8;
+      var ratio = clamp((px - L) / (w - L - R), 0, 1);
+      var d = keyToDate(day.dateKey);
+      var t = d.getTime() + ratio * DAY_MS;
+      var v = day.model.heightAt(t);
+      if (v === null) return;
+      tip.hidden = false;
+      tip.textContent = fmtHM(t) + ' · ' + Math.round(v) + 'cm';
+      tip.style.left = clamp(px, 44, w - 44) + 'px';
+      tip.style.top = clamp(py, 24, 160) + 'px';
+    }
+    function hide() { tip.hidden = true; }
+    wrap.addEventListener('pointermove', move);
+    wrap.addEventListener('pointerdown', move);
+    wrap.addEventListener('pointerleave', hide);
+    wrap.addEventListener('pointerup', function () { setTimeout(hide, 900); });
+  }
+
+  /* ══════════════════════════ 2. AR 수위 ══════════════════════════ */
+  var arEls = null;
+  var arRaf = 0;
+
+  function buildAROverlay() {
+    var svg = $('arOverlay');
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+
+    var ns = 'http://www.w3.org/2000/svg';
+    var defs = document.createElementNS(ns, 'defs');
+
+    var sky = document.createElementNS(ns, 'linearGradient');
+    sky.setAttribute('id', 'arSky'); sky.setAttribute('x1', '0'); sky.setAttribute('y1', '0');
+    sky.setAttribute('x2', '0'); sky.setAttribute('y2', '1');
+    [['0%', '#071a30'], ['38%', '#0f375e'], ['70%', '#1f5f8c'], ['100%', '#2f7ea6']].forEach(function (p) {
+      var s = document.createElementNS(ns, 'stop');
+      s.setAttribute('offset', p[0]); s.setAttribute('stop-color', p[1]);
+      sky.appendChild(s);
+    });
+    defs.appendChild(sky);
+
+    var sea = document.createElementNS(ns, 'linearGradient');
+    sea.setAttribute('id', 'arSea'); sea.setAttribute('x1', '0'); sea.setAttribute('y1', '0');
+    sea.setAttribute('x2', '0'); sea.setAttribute('y2', '1');
+    [['0%', '#0a3450'], ['55%', '#062338'], ['100%', '#03101c']].forEach(function (p) {
+      var s = document.createElementNS(ns, 'stop');
+      s.setAttribute('offset', p[0]); s.setAttribute('stop-color', p[1]);
+      sea.appendChild(s);
+    });
+    defs.appendChild(sea);
+
+    var water = document.createElementNS(ns, 'linearGradient');
+    water.setAttribute('id', 'arWater'); water.setAttribute('x1', '0'); water.setAttribute('y1', '0');
+    water.setAttribute('x2', '0'); water.setAttribute('y2', '1');
+    [['0%', 'rgb(60,228,218)', '0.52'], ['16%', 'rgb(42,168,214)', '0.32'], ['100%', 'rgb(6,30,60)', '0.74']].forEach(function (p) {
+      var s = document.createElementNS(ns, 'stop');
+      s.setAttribute('offset', p[0]);
+      s.setAttribute('stop-color', p[1]);
+      s.setAttribute('stop-opacity', p[2]);
+      water.appendChild(s);
+    });
+    defs.appendChild(water);
+
+    var glow = document.createElementNS(ns, 'filter');
+    glow.setAttribute('id', 'arGlow');
+    glow.setAttribute('x', '-20%'); glow.setAttribute('y', '-200%');
+    glow.setAttribute('width', '140%'); glow.setAttribute('height', '500%');
+    var gb = document.createElementNS(ns, 'feGaussianBlur');
+    gb.setAttribute('stdDeviation', '3');
+    glow.appendChild(gb);
+    defs.appendChild(glow);
+
+    svg.appendChild(defs);
+
+    var skyRect = svgEl('rect', { id: 'arSkyRect', x: 0, y: 0, width: 10, height: 10, fill: 'url(#arSky)' });
+    var seaRect = svgEl('rect', { id: 'arSeaRect', x: 0, y: 0, width: 10, height: 10, fill: 'url(#arSea)' });
+    var haze = svgEl('rect', { id: 'arHaze', x: 0, y: 0, width: 10, height: 10, fill: 'url(#arSea)', opacity: '0.35' });
+    var horizon = svgEl('line', { id: 'arHorizon', x1: 0, y1: 0, x2: 10, y2: 0, stroke: 'rgba(220,240,255,0.35)', 'stroke-width': 1 });
+    var contourG = svgEl('g', { id: 'arContours' });
+    var sandRect = svgEl('rect', { id: 'arSand', x: 0, y: 0, width: 10, height: 0, fill: 'rgba(56,44,34,0.55)' });
+    var waterPath = svgEl('path', { id: 'arWaterPath', d: '', fill: 'url(#arWater)' });
+    var rippleG = svgEl('g', { id: 'arRipples' });
+    var ripples = [];
+    for (var ri = 0; ri < 3; ri++) {
+      ripples.push(svgEl('path', {
+        d: '', fill: 'none', stroke: 'rgba(180,255,247,' + (0.13 - ri * 0.03) + ')',
+        'stroke-width': (1.6 - ri * 0.3), 'stroke-linecap': 'round'
+      }));
+      rippleG.appendChild(ripples[ri]);
+    }
+    var waveEdge = svgEl('path', { id: 'arWaveEdge', d: '', fill: 'none', stroke: 'rgba(150,255,246,0.95)', 'stroke-width': 2.2, 'stroke-linecap': 'round' });
+    var glowEdge = svgEl('path', { id: 'arGlowEdge', d: '', fill: 'none', stroke: 'rgba(80,240,225,0.55)', 'stroke-width': 7, filter: 'url(#arGlow)' });
+    var nowLine = svgEl('line', { id: 'arNowLine', x1: 0, y1: 0, x2: 10, y2: 0, stroke: 'rgba(255,255,255,0.75)', 'stroke-width': 1.3, 'stroke-dasharray': '5 5' });
+    var nowLabel = svgEl('text', { id: 'arNowLabel', x: 10, y: 0, fill: 'rgba(255,255,255,0.8)', 'font-size': '10.5', 'font-family': 'Pretendard, sans-serif', 'font-weight': '700' });
+    nowLabel.textContent = '지금';
+    var deltaLine = svgEl('line', { id: 'arDeltaLine', x1: 0, y1: 0, x2: 0, y2: 0, stroke: 'rgba(255,255,255,0.5)', 'stroke-width': 1 });
+    var deltaText = svgEl('text', { id: 'arDeltaText', x: 0, y: 0, fill: '#eafcff', 'font-size': '11.5', 'font-family': 'Pretendard, sans-serif', 'font-weight': '800', 'text-anchor': 'middle' });
+    var deltaBg = svgEl('rect', { id: 'arDeltaBg', x: 0, y: 0, width: 70, height: 20, rx: 10, fill: 'rgba(4,14,26,0.8)', stroke: 'rgba(53,224,214,0.45)' });
+    var selTag = svgEl('text', { id: 'arSelTag', x: 0, y: 0, fill: '#9ff7ef', 'font-size': '10.5', 'font-family': 'Pretendard, sans-serif', 'font-weight': '800' });
+
+    svg.appendChild(skyRect);
+    svg.appendChild(seaRect);
+    svg.appendChild(haze);
+    svg.appendChild(sandRect);
+    svg.appendChild(waterPath);
+    svg.appendChild(rippleG);
+    svg.appendChild(contourG);
+    svg.appendChild(glowEdge);
+    svg.appendChild(waveEdge);
+    svg.appendChild(horizon);
+    svg.appendChild(nowLine);
+    svg.appendChild(nowLabel);
+    svg.appendChild(deltaLine);
+    svg.appendChild(deltaBg);
+    svg.appendChild(deltaText);
+    svg.appendChild(selTag);
+
+    arEls = {
+      svg: svg, skyRect: skyRect, seaRect: seaRect, haze: haze, horizon: horizon,
+      sandRect: sandRect, ripples: ripples,
+      contourG: contourG, waterPath: waterPath, waveEdge: waveEdge, glowEdge: glowEdge,
+      nowLine: nowLine, nowLabel: nowLabel, deltaLine: deltaLine,
+      deltaText: deltaText, deltaBg: deltaBg, selTag: selTag,
+      W: 0, H: 0
+    };
+  }
+
+  function ensureAR() {
+    if (!arEls) buildAROverlay();
+    if (!state.ar.minutes) {
+      var n = new Date();
+      state.ar.minutes = Math.floor((n.getHours() * 60 + n.getMinutes()) / 5) * 5;
+    }
+    var s = state.settings;
+    $('setEye').value = s.eye;
+    $('setEyeVal').textContent = round1(s.eye).toFixed(1) + ' m';
+    $('setDist').value = s.dist;
+    $('setDistVal').textContent = Math.round(s.dist) + ' m';
+    var cal = storeGet(K_CAL + state.code, 0);
+    if (typeof cal === 'number') state.ar.calOffset = cal;
+    updateARDateLabel();
+    if (!arRaf) arLoop();
+    startGyroIfPossible();
+  }
+
+  function resizeAR() {
+    var stage = $('arStage');
+    if (!stage || !arEls) return;
+    var w = stage.clientWidth, h = stage.clientHeight;
+    if (w === arEls.W && h === arEls.H) return;
+    arEls.W = w; arEls.H = h;
+    arEls.svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
+    arEls.svg.setAttribute('width', w);
+    arEls.svg.setAttribute('height', h);
+    drawAR();
+  }
+
+  function cameraPitch() {
+    return state.ar.pitch + state.ar.offsetPitch;
+  }
+
+  function angleToY(deg) {
+    if (!arEls || !arEls.H) return 0;
+    var H = arEls.H;
+    var cy = arEls.centerY || H / 2;
+    return cy + ((cameraPitch() - deg) / VFOV) * H;
+  }
+
+  /* 조위(cm) → 실제 수면이 보이는 고도각(도) */
+  function waterAngleDeg(levelCm) {
+    var s = state.settings;
+    var ref = state.ar.calLevelCm;
+    if (ref === null || typeof ref !== 'number') ref = levelCm;
+    var rise = (levelCm - ref) / 100;          /* 기준 시점 대비 수면 상승(m) */
+    var eyeAbove = s.eye - rise;               /* 지금 눈에서 수면까지 높이(m) */
+    var ang = -Math.atan2(eyeAbove, Math.max(1, s.dist)) / M_PER_DEG;
+    return ang + state.ar.calOffset;
+  }
+
+  function updateARDateLabel() {
+    var d = keyToDate(state.ar.dateKey);
+    var isToday = state.ar.dateKey === dateKey(new Date());
+    var txt = isToday ? '오늘' : fmtMD(d) + ' (' + dayName(d) + ')';
+    $('arDateLabel').textContent = txt;
+  }
+
+  function setArDate(dk) {
+    state.ar.dateKey = dk;
+    updateARDateLabel();
+    if (dk === dateKey(new Date())) {
+      state.ar.day = state.day;
+      return;
+    }
+    state.ar.day = null;
+    loadDay(state.code, dk).then(function (d) {
+      if (state.ar.dateKey !== dk) return;
+      state.ar.day = d;
+      drawAR();
+    }).catch(function () {
+      toast('그 날의 조석 자료를 받지 못했어요');
+      state.ar.day = state.day;
+      state.ar.dateKey = dateKey(new Date());
+      updateARDateLabel();
+    });
+  }
+
+  function selectedTimeMs() {
+    var base = keyToDate(state.ar.dateKey).getTime();
+    return base + state.ar.minutes * 60000;
+  }
+
+  function syncScrubUI() {
+    var min = state.ar.minutes;
+    $('scrub').value = String(Math.round(min / 5) * 5);
+    $('scrubTime').textContent = pad(Math.floor(min / 60) % 24) + ':' + pad(min % 60);
+  }
+
+  function drawAR() {
+    if (!arEls || !arEls.W) return;
+    var day = state.ar.day || state.day;
+    var W = arEls.W, H = arEls.H;
+    var sim = !state.ar.camOn;
+
+    /* 아래쪽 조작 패널과 탭바에 가리지 않는 영역의 중앙을 기준선으로 */
+    var panel = document.querySelector('.ar-bottom');
+    var stageRect = arEls.svg.getBoundingClientRect();
+    var blocked = panel ? Math.max(0, stageRect.bottom - panel.getBoundingClientRect().top) : H * 0.42;
+    arEls.centerY = Math.max(H * 0.26, (H - blocked) * 0.56);
+
+    arEls.skyRect.setAttribute('display', sim ? 'inline' : 'none');
+    arEls.seaRect.setAttribute('display', sim ? 'inline' : 'none');
+    arEls.haze.setAttribute('display', sim ? 'inline' : 'none');
+    arEls.skyRect.setAttribute('width', W); arEls.skyRect.setAttribute('height', H);
+
+    var horizonY = angleToY(0);
+    arEls.horizon.setAttribute('x1', 0); arEls.horizon.setAttribute('x2', W);
+    arEls.horizon.setAttribute('y1', horizonY); arEls.horizon.setAttribute('y2', horizonY);
+    arEls.horizon.setAttribute('display', (horizonY > -4 && horizonY < H + 4) ? 'inline' : 'none');
+
+    arEls.seaRect.setAttribute('x', 0);
+    arEls.seaRect.setAttribute('y', Math.max(0, horizonY));
+    arEls.seaRect.setAttribute('width', W);
+    arEls.seaRect.setAttribute('height', Math.max(0, H - Math.max(0, horizonY)));
+    arEls.haze.setAttribute('x', 0);
+    arEls.haze.setAttribute('y', Math.max(0, horizonY - 26));
+    arEls.haze.setAttribute('width', W);
+    arEls.haze.setAttribute('height', 52);
+
+    if (!day || !day.model || !day.extremes.length) {
+      while (arEls.contourG.firstChild) arEls.contourG.removeChild(arEls.contourG.firstChild);
+      arEls.waterPath.setAttribute('d', '');
+      arEls.waveEdge.setAttribute('d', '');
+      arEls.glowEdge.setAttribute('d', '');
+      return;
+    }
+
+    var nowMs = Date.now();
+    var nowLevel = day.model.heightAt(nowMs);
+    var selMs = selectedTimeMs();
+    var selLevel = day.model.heightAt(selMs);
+    if (nowLevel === null || selLevel === null) return;
+    /* 수면 보정을 하지 않았으면 '지금 수면'이 항상 기준(0점) */
+    if (state.ar.calLevelCm === null || !state.ar.calOffset) state.ar.calLevelCm = nowLevel;
+
+    var yNow = angleToY(waterAngleDeg(nowLevel));
+    var ySel = angleToY(waterAngleDeg(selLevel));
+
+    /* 물과 수평선 사이의 모래톱(시뮬레이션에서만) */
+    if (arEls.sandRect) {
+      var sandTop = Math.max(0, horizonY);
+      var sandH = ySel - sandTop;
+      if (sim && sandH > 2 && sandH < H) {
+        arEls.sandRect.setAttribute('display', 'inline');
+        arEls.sandRect.setAttribute('y', sandTop);
+        arEls.sandRect.setAttribute('height', sandH);
+      } else {
+        arEls.sandRect.setAttribute('display', 'none');
+      }
+    }
+
+    /* 물 수면: 살짝 물결치는 윗선 + 아래는 물 채움 */
+    var phase = nowMs / 700;
+    var amp = 2.2;
+    var top = clamp(ySel, -40, H + 60);
+    var d = 'M-10,' + (top + Math.sin(phase) * amp).toFixed(1);
+    var segs = 14;
+    for (var i = 0; i <= segs; i++) {
+      var x = (W + 20) * (i / segs) - 10;
+      var yy = top + Math.sin(phase + i * 0.55) * amp + Math.sin(phase * 0.7 + i * 0.9) * 0.8;
+      d += 'L' + x.toFixed(1) + ',' + yy.toFixed(1);
+    }
+    d += 'L' + (W + 10) + ',' + (H + 10) + 'L-10,' + (H + 10) + 'Z';
+    arEls.waterPath.setAttribute('d', d);
+
+    var edge = 'M-10,' + (top + Math.sin(phase) * amp).toFixed(1);
+    for (var j = 0; j <= segs; j++) {
+      var ex = (W + 20) * (j / segs) - 10;
+      var ey = top + Math.sin(phase + j * 0.55) * amp + Math.sin(phase * 0.7 + j * 0.9) * 0.8;
+      edge += 'L' + ex.toFixed(1) + ',' + ey.toFixed(1);
+    }
+    arEls.waveEdge.setAttribute('d', edge);
+    arEls.glowEdge.setAttribute('d', edge);
+
+    /* 물 위 잔물결 */
+    if (arEls.ripples) {
+      for (var r = 0; r < arEls.ripples.length; r++) {
+        var ry = top + 26 + r * 30;
+        var rp = arEls.ripples[r];
+        if (ry > H + 10) { rp.setAttribute('d', ''); continue; }
+        var rd = 'M-10,' + ry.toFixed(1);
+        for (var q = 0; q <= 10; q++) {
+          var qx = (W + 20) * (q / 10) - 10;
+          var qy = ry + Math.sin(phase * 0.8 + q * 0.7 + r) * (2.5 - r * 0.4);
+          rd += 'L' + qx.toFixed(1) + ',' + qy.toFixed(1);
+        }
+        rp.setAttribute('d', rd);
+      }
+    }
+
+    /* 지금 수면(점선) */
+    var showNow = Math.abs(yNow - ySel) > 8;
+    var showNowLabel = Math.abs(yNow - ySel) > 26;
+    arEls.nowLine.setAttribute('display', showNow ? 'inline' : 'none');
+    arEls.nowLabel.setAttribute('display', showNowLabel ? 'inline' : 'none');
+    if (showNow) {
+      arEls.nowLine.setAttribute('x1', 0);
+      arEls.nowLine.setAttribute('x2', W);
+      arEls.nowLine.setAttribute('y1', yNow);
+      arEls.nowLine.setAttribute('y2', yNow);
+    }
+    if (showNowLabel) {
+      arEls.nowLabel.setAttribute('x', 10);
+      arEls.nowLabel.setAttribute('y', clamp(yNow + 14, 14, H - 6));
+      arEls.nowLabel.setAttribute('text-anchor', 'start');
+    }
+
+    /* 수위 등고선: 지금 수면 +0.5 / +1 / +2 / +3 / +5 m */
+    while (arEls.contourG.firstChild) arEls.contourG.removeChild(arEls.contourG.firstChild);
+    var offsets = [50, 100, 200, 300, 500];
+    for (var oi = 0; oi < offsets.length; oi++) {
+      var deltaM = offsets[oi] / 100;
+      var ang = waterAngleDeg(nowLevel + offsets[oi]);
+      var yy2 = angleToY(ang);
+      if (yy2 < -10 || yy2 > H - 40) continue;
+      var ln = svgEl('line', {
+        x1: 0, y1: yy2, x2: W, y2: yy2,
+        stroke: 'rgba(160,200,240,0.20)', 'stroke-width': 1, 'stroke-dasharray': '2 6'
+      });
+      arEls.contourG.appendChild(ln);
+      var tg = svgEl('text', {
+        x: W - 8, y: yy2 - 4, 'text-anchor': 'end',
+        fill: 'rgba(190,215,240,0.6)', 'font-size': '9.5',
+        'font-family': 'Pretendard, sans-serif', 'font-weight': '700'
+      });
+      tg.textContent = '+' + deltaM + 'm';
+      arEls.contourG.appendChild(tg);
+    }
+
+    /* 선택 시각 태그 */
+    arEls.selTag.setAttribute('display', 'inline');
+    var selTagY = ySel - 8;
+    if (selTagY < 14 || selTagY > H - 4) selTagY = clamp(ySel + 18, 12, H - 6);
+    arEls.selTag.setAttribute('x', 10);
+    arEls.selTag.setAttribute('y', selTagY);
+    arEls.selTag.textContent = pad(Math.floor(state.ar.minutes / 60)) + ':' + pad(state.ar.minutes % 60) + '  ' + Math.round(selLevel) + 'cm';
+
+    /* 지금 대비 변화량은 HUD 에 숫자로 표시 */
+    var diffM = (selLevel - nowLevel) / 100;
+    arEls.deltaLine.setAttribute('display', 'none');
+    arEls.deltaText.setAttribute('display', 'none');
+    arEls.deltaBg.setAttribute('display', 'none');
+
+    /* HUD */
+    $('arTime').textContent = pad(Math.floor(state.ar.minutes / 60)) + ':' + pad(state.ar.minutes % 60);
+    $('arLevel').textContent = Math.round(selLevel);
+    var dEl = $('arDelta');
+    if (Math.abs(diffM) < 0.02) {
+      dEl.textContent = '지금 수면과 같아요';
+      dEl.className = 'ar-ro-sub';
+    } else {
+      dEl.textContent = (diffM > 0 ? '지금보다 ' : '지금보다 ') + (diffM > 0 ? '+' : '−') + Math.abs(diffM).toFixed(2) + 'm ' + (diffM > 0 ? '높음' : '낮음');
+      dEl.className = 'ar-ro-sub ' + (diffM > 0 ? 'up' : 'down');
+    }
+  }
+
+  function arLoop() {
+    arRaf = requestAnimationFrame(function (ts) {
+      if (state.tab === 'ar') {
+        var last = arLoop._last || 0;
+        if (ts - last > 45) {          /* 약 20fps 로 제한 */
+          arLoop._last = ts;
+          try { drawAR(); } catch (e) { /* 프레임 오류는 무시 */ }
+        }
+      }
+      arLoop._last = arLoop._last || 0;
+      arRaf = requestAnimationFrame(arLoop);
+    });
+  }
+
+  /* ── 카메라 ── */
+  function startCamera() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      toast('이 브라우저에서는 카메라를 쓸 수 없어요. 시뮬레이션으로 보여드릴게요.');
+      return;
+    }
+    var constraints = { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false };
+    navigator.mediaDevices.getUserMedia(constraints).then(function (stream) {
+      state.ar.camStream = stream;
+      var v = $('arVideo');
+      v.srcObject = stream;
+      var p = v.play();
+      if (p && p.catch) p.catch(function () {});
+      v.classList.add('is-live');
+      state.ar.camOn = true;
+      $('arSim').classList.add('is-hidden');
+      $('arModeChip').textContent = '카메라 AR';
+      $('arModeChip').style.color = '#7df7c4';
+      $('btnCamToggle').textContent = '카메라 끄기';
+      updateARModeChip();
+    }).catch(function (err) {
+      var msg = err && err.name === 'NotAllowedError' ? '카메라 권한이 거부되어 시뮬레이션으로 보여드려요'
+        : '카메라를 열 수 없어 시뮬레이션으로 보여드려요';
+      toast(msg);
+      stopCamera(true);
+    });
+  }
+  function stopCamera(silent) {
+    if (state.ar.camStream) {
+      try { state.ar.camStream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+    }
+    state.ar.camStream = null;
+    state.ar.camOn = false;
+    var v = $('arVideo');
+    if (v) { v.srcObject = null; v.classList.remove('is-live'); }
+    $('arSim').classList.remove('is-hidden');
+    $('btnCamToggle').textContent = '카메라 켜기';
+    updateARModeChip();
+    if (!silent) toast('카메라를 껐어요 · 시뮬레이션 모드');
+  }
+  function updateARModeChip() {
+    var chip = $('arModeChip');
+    if (state.ar.gyro && state.ar.camOn) { chip.textContent = '카메라 AR'; chip.style.color = '#7df7c4'; }
+    else if (state.ar.camOn) { chip.textContent = '카메라'; chip.style.color = '#7df7c4'; }
+    else { chip.textContent = '시뮬레이션'; chip.style.color = ''; }
+  }
+
+  /* ── 자이로/방향 ── */
+  var gyroBound = false;
+  function attachGyro() {
+    if (gyroBound) return;
+    gyroBound = true;
+    window.addEventListener('deviceorientation', function (ev) {
+      if (ev.beta === null && ev.gamma === null) return;
+      var sa = screenAngle();
+      var raw;
+      if (sa === 0 || sa === 180) raw = (ev.beta || 0) - 90;
+      else raw = (sa === 90 ? -(ev.gamma || 0) : (ev.gamma || 0)) - 90;
+      if (Math.abs(raw) > 100) raw = clamp(raw, -100, 100);
+      state.ar.pitch = state.ar.pitch * 0.82 + raw * 0.18;
+      state.ar.gyro = true;
+    }, true);
+    updateARModeChip();
+  }
+  function screenAngle() {
+    if (screen && screen.orientation && typeof screen.orientation.angle === 'number') return screen.orientation.angle;
+    if (typeof window.orientation === 'number') return window.orientation;
+    return 0;
+  }
+  function startGyroIfPossible() {
+    if (typeof DeviceOrientationEvent === 'undefined') return;
+    if (typeof DeviceOrientationEvent.requestPermission === 'function') return; /* iOS: 버튼에서 요청 */
+    attachGyro();
+  }
+  function requestGyro() {
+    if (typeof DeviceOrientationEvent === 'undefined') {
+      toast('이 기기에서는 자이로 센서를 쓸 수 없어요. 드래그로 조절해 주세요.');
+      return;
+    }
+    if (typeof DeviceOrientationEvent.requestPermission === 'function') {
+      DeviceOrientationEvent.requestPermission().then(function (res) {
+        if (res === 'granted') { attachGyro(); toast('자이로 연결됨 · 폰을 움직여 보세요'); }
+        else toast('센서 권한이 없어 드래그로 조절할 수 있어요');
+      }).catch(function () {
+        toast('센서 권한을 요청하지 못했어요. 드래그로 조절해 주세요.');
+      });
+    } else {
+      attachGyro();
+      toast('자이로 연결됨 · 폰을 움직여 보세요');
+    }
+  }
+
+  /* ── AR 드래그: 시점 이동 / 수면 맞춤 ── */
+  function bindARDrag() {
+    var stage = $('arStage');
+    var dragging = false;
+    var startY = 0, startPitch = 0, startCal = 0;
+
+    stage.addEventListener('pointerdown', function (ev) {
+      if (ev.target.closest && ev.target.closest('.ar-hud')) return;
+      dragging = true;
+      startY = ev.clientY;
+      startPitch = state.ar.offsetPitch;
+      startCal = state.ar.calOffset;
+      try { stage.setPointerCapture(ev.pointerId); } catch (e) {}
+      stage.classList.add('dragging');
+    });
+    stage.addEventListener('pointermove', function (ev) {
+      if (!dragging) return;
+      var dy = ev.clientY - startY;
+      var dDeg = (dy / Math.max(1, arEls ? arEls.H : 600)) * VFOV;
+      if (state.ar.align) {
+        state.ar.calOffset = clamp(startCal - dDeg, -40, 40);
+      } else {
+        state.ar.offsetPitch = clamp(startPitch + dDeg, -70, 70);
+      }
+    });
+    function end() {
+      if (!dragging) return;
+      dragging = false;
+      stage.classList.remove('dragging');
+    }
+    stage.addEventListener('pointerup', end);
+    stage.addEventListener('pointercancel', end);
+    stage.addEventListener('pointerleave', end);
+  }
+
+  /* ── AR 컨트롤 바인딩 ── */
+  function bindARControls() {
+    $('scrub').addEventListener('input', function (ev) {
+      state.ar.scrubTouched = true;
+      state.ar.minutes = parseInt(ev.target.value, 10) || 0;
+      syncScrubUI();
+    });
+
+    var quicks = document.querySelectorAll('.quick');
+    for (var i = 0; i < quicks.length; i++) {
+      quicks[i].addEventListener('click', function (ev) {
+        var jump = ev.currentTarget.getAttribute('data-jump');
+        var day = state.day;
+        if (!day || !day.extremes.length) { toast('조석 자료가 아직 없어요'); return; }
+        var base = keyToDate(state.ar.dateKey).getTime();
+        var target = null;
+        if (jump === 'now') {
+          var n = new Date();
+          target = Math.floor(((n.getHours() * 60 + n.getMinutes()) / 5)) * 5;
+        } else if (jump === 'nextHigh') {
+          var ref = state.ar.dateKey === dateKey(new Date()) ? Date.now() : base;
+          var nx = day.model.nextAfter(ref, 'high');
+          if (!nx) nx = day.model.nextAfter(base, 'high');
+          if (nx) target = Math.floor((nx.t - base) / 60000);
+        } else if (jump === 'dayHigh' || jump === 'dayLow') {
+          var want = jump === 'dayHigh' ? 'high' : 'low';
+          var list = day.extremes.filter(function (e) { return e.kind === want; });
+          if (list.length) {
+            var best = list.reduce(function (a, b) { return (want === 'high' ? (b.h > a.h) : (b.h < a.h)) ? b : a; }, list[0]);
+            target = Math.floor((best.t - base) / 60000);
+          }
+        }
+        if (target === null) { toast('해당하는 때가 없어 하루 안에서 보여드려요'); return; }
+        state.ar.minutes = clamp(Math.round(target / 5) * 5, 0, 1435);
+        state.ar.scrubTouched = true;
+        syncScrubUI();
+        var all = document.querySelectorAll('.quick');
+        for (var k = 0; k < all.length; k++) all[k].classList.remove('is-on');
+        ev.currentTarget.classList.add('is-on');
+      });
+    }
+
+    $('btnCamToggle').addEventListener('click', function () {
+      if (state.ar.camOn) stopCamera(); else startCamera();
+    });
+
+    $('btnArSettings').addEventListener('click', function () {
+      var box = $('arSettings');
+      box.hidden = !box.hidden;
+      this.classList.toggle('is-on', !box.hidden);
+    });
+
+    $('setEye').addEventListener('input', function (ev) {
+      var v = parseFloat(ev.target.value);
+      state.settings.eye = v;
+      $('setEyeVal').textContent = v.toFixed(1) + ' m';
+      storeSet(K_SETTINGS, state.settings);
+    });
+    $('setDist').addEventListener('input', function (ev) {
+      var v = parseFloat(ev.target.value);
+      state.settings.dist = v;
+      $('setDistVal').textContent = Math.round(v) + ' m';
+      storeSet(K_SETTINGS, state.settings);
+    });
+
+    $('btnArLevel').addEventListener('click', function () {
+      requestGyro();
+      state.ar.offsetPitch = -state.ar.pitch;
+      toast('수평선을 화면 중앙에 맞췄어요');
+    });
+
+    $('btnArAlign').addEventListener('click', function () {
+      state.ar.align = true;
+      state.ar.dragStartCal = state.ar.calOffset;
+      $('alignBanner').hidden = false;
+      this.classList.add('is-on');
+      if (!state.ar.gyro) requestGyro();
+    });
+    $('alignCancel').addEventListener('click', function () {
+      state.ar.align = false;
+      state.ar.calOffset = state.ar.dragStartCal;
+      $('alignBanner').hidden = true;
+      $('btnArAlign').classList.remove('is-on');
+    });
+    $('alignSave').addEventListener('click', function () {
+      state.ar.align = false;
+      $('alignBanner').hidden = true;
+      $('btnArAlign').classList.remove('is-on');
+      var day = state.day;
+      if (day && day.model) {
+        var lv = day.model.heightAt(Date.now());
+        if (lv !== null) state.ar.calLevelCm = lv;
+      }
+      storeSet(K_CAL + state.code, state.ar.calOffset);
+      toast('현재 수면 기준으로 보정했어요');
+    });
+
+    $('arStationBtn').addEventListener('click', openSheet);
+    $('arStage').addEventListener('dblclick', function () { state.ar.offsetPitch = 0; });
+  }
+
+  /* ══════════════════════════ 3. 달력 ══════════════════════════ */
+
+  function monthRangeLoad(dkList, code) {
+    /* 순차 + 동시 3개 제한으로 부드럽게 채우기 */
+    var idx = 0;
+    var active = 0;
+    var MAXP = 3;
+    return new Promise(function (resolve) {
+      function one(dk) {
+        active++;
+        extremesFor(code, dk).then(function (arr) {
+          var key = code + '|' + dk;
+          memCache[key] = arr;
+          var d = keyToDate(dk);
+          var hs = arr.map(function (e) { return e.h; });
+          if (hs.length) {
+            var mx = Math.max.apply(null, hs), mn = Math.min.apply(null, hs);
+            state.cal.ranges[dk] = { min: mn, max: mx, range: mx - mn, kind: tideKindOf(d) };
+          } else {
+            state.cal.ranges[dk] = null;
+          }
+        }).catch(function () {
+          state.cal.ranges[dk] = undefined;
+        }).then(function () {
+          paintCalCell(dk);
+          active--;
+          pump();
+        });
+      }
+      function pump() {
+        while (active < MAXP && idx < dkList.length) {
+          one(dkList[idx++]);
+        }
+        if (active === 0 && idx >= dkList.length) resolve();
+      }
+      pump();
+    });
+  }
+
+  function renderCalendar() {
+    if (!state.cal.cursor) {
+      var now = new Date();
+      state.cal.cursor = new Date(now.getFullYear(), now.getMonth(), 1);
+    }
+    var cur = state.cal.cursor;
+    $('calTitle').textContent = cur.getFullYear() + '년 ' + (cur.getMonth() + 1) + '월';
+    var grid = $('calGrid');
+    grid.innerHTML = '';
+
+    var first = new Date(cur.getFullYear(), cur.getMonth(), 1);
+    var startPad = first.getDay();
+    var daysInMonth = new Date(cur.getFullYear(), cur.getMonth() + 1, 0).getDate();
+    var todayK = dateKey(new Date());
+
+    for (var i = 0; i < startPad; i++) {
+      var emp = document.createElement('div');
+      emp.className = 'cal-cell is-empty';
+      grid.appendChild(emp);
+    }
+    var dks = [];
+    for (var d = 1; d <= daysInMonth; d++) {
+      var date = new Date(cur.getFullYear(), cur.getMonth(), d);
+      var dk = dateKey(date);
+      dks.push(dk);
+      var cell = document.createElement('button');
+      cell.type = 'button';
+      cell.className = 'cal-cell';
+      cell.setAttribute('data-dk', dk);
+      if (date.getDay() === 0) cell.classList.add('is-sun');
+      if (date.getDay() === 6) cell.classList.add('is-sat');
+      if (dk === todayK) cell.classList.add('is-today');
+      if (dk === state.cal.selected) cell.classList.add('is-sel');
+      cell.innerHTML = '<span class="d">' + d + '</span><span class="rng"></span><span class="bar" style="height:0"></span>';
+      cell.addEventListener('click', function (ev) {
+        var target = ev.currentTarget;
+        state.cal.selected = target.getAttribute('data-dk');
+        var cells = grid.querySelectorAll('.cal-cell');
+        for (var c = 0; c < cells.length; c++) cells[c].classList.remove('is-sel');
+        target.classList.add('is-sel');
+        loadCalendarDay(state.cal.selected);
+      });
+      grid.appendChild(cell);
+      paintCalCell(dk);
+    }
+
+    loadCalendarDay(state.cal.selected);
+    monthRangeLoad(dks, state.code).then(function () {
+      paintAllCalCells();
+    });
+  }
+
+  function paintCalCell(dk) {
+    var cell = document.querySelector('.cal-cell[data-dk="' + dk + '"]');
+    if (!cell) return;
+    var info = state.cal.ranges[dk];
+    var bar = cell.querySelector('.bar');
+    var rng = cell.querySelector('.rng');
+    if (!bar) return;
+    if (info === undefined) { bar.style.height = '0'; rng.textContent = ''; return; }
+    if (info === null) { bar.style.height = '0'; rng.textContent = '—'; return; }
+    var maxRange = 900;
+    var hgt = clamp(Math.round((info.range / maxRange) * 15), 2, 15);
+    bar.style.height = hgt + 'px';
+    bar.className = 'bar ' + (info.kind.key === 'sari' ? 'sari' : (info.kind.key === 'jogeum' ? 'jogeum' : ''));
+    rng.textContent = Math.round(info.range);
+  }
+
+  function paintAllCalCells() {
+    var cells = document.querySelectorAll('.cal-cell[data-dk]');
+    for (var i = 0; i < cells.length; i++) paintCalCell(cells[i].getAttribute('data-dk'));
+  }
+
+  var dayLoadSeq = 0;
+  function loadCalendarDay(dk) {
+    var seq = ++dayLoadSeq;
+    var d = keyToDate(dk);
+    $('dayTitle').textContent = fmtMD(d) + ' (' + dayName(d) + ')';
+    $('dayRange').textContent = '불러오는 중…';
+    $('dayRange').className = 'badge';
+    $('dayEvents').innerHTML = '<div class="loading-row">불러오는 중…</div>';
+    var miniSvg = $('dayChart');
+    while (miniSvg.firstChild) miniSvg.removeChild(miniSvg.firstChild);
+
+    loadDay(state.code, dk).then(function (day) {
+      if (seq !== dayLoadSeq) return;
+      if (!day.extremes.length) {
+        $('dayRange').textContent = '자료 없음';
+        $('dayEvents').innerHTML = '<div class="loading-row">이 날은 예보 자료가 없어요</div>';
+        return;
+      }
+      var hs = day.extremes.map(function (e) { return e.h; });
+      var rng = Math.max.apply(null, hs) - Math.min.apply(null, hs);
+      var kind = tideKindOf(d);
+      $('dayRange').textContent = '조차 ' + Math.round(rng) + 'cm · ' + kind.label;
+      $('dayRange').className = 'badge ' + (kind.key === 'sari' ? 'sari' : (kind.key === 'jogeum' ? 'jogeum' : ''));
+      renderEvents($('dayEvents'), day.extremes, Date.now(), true);
+      drawChart($('dayChart'), {
+        model: day.model, extremes: day.extremes,
+        dayStart: d.getTime(), nowMs: Date.now(), uid: 'day', mini: true
+      });
+    });
+  }
+
+  /* ══════════════════════════ 관측소 · 즐겨찾기 ══════════════════════════ */
+
+  function haversine(a, b) {
+    var R = 6371;
+    var dLat = (b.lat - a.lat) * M_PER_DEG;
+    var dLon = (b.lon - a.lon) * M_PER_DEG;
+    var la1 = a.lat * M_PER_DEG, la2 = b.lat * M_PER_DEG;
+    var h = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(la1) * Math.cos(la2) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+  }
+
+  var geoPos = null;
+
+  function renderStationList(filter) {
+    var box = $('stationList');
+    var q = (filter || '').trim().toLowerCase();
+    var list = (window.STATIONS || []).filter(function (s) {
+      if (!q) return true;
+      return (s.name + ' ' + s.region + ' ' + (s.alias || '')).toLowerCase().indexOf(q) >= 0;
+    });
+
+    if (geoPos) {
+      list = list.slice().sort(function (a, b) {
+        return haversine(geoPos, a) - haversine(geoPos, b);
+      });
+    }
+
+    if (!list.length) {
+      box.innerHTML = '<div class="no-result">검색 결과가 없어요</div>';
+      return;
+    }
+
+    var html = '';
+    if (geoPos) {
+      html += '<div class="region-head">가까운 순</div>';
+      list.forEach(function (s) {
+        html += stationRow(s, haversine(geoPos, s));
+      });
+    } else {
+      REGIONS.forEach(function (rg) {
+        var group = list.filter(function (s) { return s.region === rg; });
+        if (!group.length) return;
+        html += '<div class="region-head">' + rg + '</div>';
+        group.forEach(function (s) { html += stationRow(s, null); });
+      });
+    }
+    box.innerHTML = html;
+
+    var rows = box.querySelectorAll('.station-row');
+    for (var i = 0; i < rows.length; i++) {
+      rows[i].addEventListener('click', function (ev) {
+        selectStation(ev.currentTarget.getAttribute('data-code'));
+      });
+    }
+  }
+
+  function stationRow(s, dist) {
+    var fav = state.favs.indexOf(s.code) >= 0;
+    return '<button class="station-row' + (s.code === state.code ? ' is-active' : '') + '" data-code="' + s.code + '">' +
+      '<span class="sr-star" style="' + (fav ? '' : 'visibility:hidden') + '">★</span>' +
+      '<span><span class="sr-name">' + s.name + '</span><br><span class="sr-alias">' + (s.alias || s.region) + '</span></span>' +
+      (dist !== null && dist !== undefined ? '<span class="sr-dist">' + (dist < 10 ? dist.toFixed(1) : Math.round(dist)) + ' km</span>' : '') +
+      '</button>';
+  }
+
+  function openSheet() {
+    $('sheetStation').hidden = false;
+    renderStationList('');
+    $('stationSearch').value = '';
+    setTimeout(function () { $('stationSearch').focus(); }, 120);
+  }
+  function closeSheet() { $('sheetStation').hidden = true; }
+
+  function selectStation(code) {
+    if (!STATION_MAP[code]) return;
+    state.code = code;
+    storeSet(K_STATION, code);
+    closeSheet();
+    renderStationHeader();
+    state.ar.calLevelCm = null;
+    state.ar.calOffset = storeGet(K_CAL + code, 0) || 0;
+    state.cal.ranges = {};
+    state.ar.day = null;
+    reloadDay();
+    if (state.ar.dateKey !== dateKey(new Date())) setArDate(state.ar.dateKey);
+    if (state.tab === 'cal') renderCalendar();
+    toast(STATION_MAP[code].name + ' 관측소로 바꿨어요');
+  }
+
+  function toggleFav(code) {
+    var i = state.favs.indexOf(code);
+    if (i >= 0) { state.favs.splice(i, 1); toast('즐겨찾기에서 뺐어요'); }
+    else { state.favs.push(code); toast('즐겨찾기에 추가했어요 ★'); }
+    storeSet(K_FAVS, state.favs);
+    renderStationHeader();
+    renderFavs();
+    renderStationList($('stationSearch').value);
+  }
+
+  function renderFavs() {
+    var box = $('favList');
+    if (!state.favs.length) {
+      box.innerHTML = '';
+      $('favEmpty').hidden = false;
+      return;
+    }
+    $('favEmpty').hidden = true;
+    var html = '';
+    state.favs.forEach(function (code) {
+      var s = STATION_MAP[code];
+      if (!s) return;
+      html += '<div class="fav-item' + (code === state.code ? ' is-active' : '') + '" data-code="' + code + '">' +
+        '<span class="fv-star">★</span>' +
+        '<span><span class="fv-name">' + s.name + '</span><br><span class="fv-region">' + s.region + '</span></span>' +
+        '<button class="fv-del" data-del="' + code + '" aria-label="삭제">✕</button>' +
+        '</div>';
+    });
+    box.innerHTML = html;
+    var items = box.querySelectorAll('.fav-item');
+    for (var i = 0; i < items.length; i++) {
+      items[i].addEventListener('click', function (ev) {
+        var delBtn = ev.target.closest ? ev.target.closest('[data-del]') : null;
+        if (delBtn) {
+          ev.stopPropagation();
+          toggleFav(delBtn.getAttribute('data-del'));
+          return;
+        }
+        selectStation(ev.currentTarget.getAttribute('data-code'));
+      });
+    }
+  }
+
+  /* ══════════════════════════ 데이터 로드 ══════════════════════════ */
+
+  var loadSeq = 0;
+  function reloadDay(force) {
+    var seq = ++loadSeq;
+    var dk = dateKey(new Date());
+    state.ar.dateKey = state.ar.dateKey && state.ar.dateKey !== dk ? state.ar.dateKey : dk;
+    if (!state.day) {
+      $('curLevel').textContent = '…';
+    }
+    var prevDay = state.day;
+    loadDay(state.code, dk, force).then(function (day) {
+      if (seq !== loadSeq) return;
+      state.day = day;
+      if (state.ar.dateKey === dk) state.ar.day = day;
+      if (day.error && !day.extremes.length) {
+        if (prevDay && prevDay.extremes && prevDay.extremes.length && prevDay.dateKey === day.dateKey) {
+          state.day = prevDay;
+          if (state.ar.dateKey === dk) state.ar.day = prevDay;
+          toast('예보를 새로 받지 못해 이전 값을 보여드려요');
+          return;
+        }
+        toast('조석 정보를 받지 못했어요. 잠시 뒤 다시 시도해 주세요.');
+      }
+      renderTide();
+      syncScrubUI();
+      updateARDateLabel();
+      if (state.tab === 'ar') drawAR();
+    }).catch(function () {
+      toast('네트워크 오류 · 인터넷 연결을 확인해 주세요');
+    });
+  }
+
+  /* ══════════════════════════ 초기화 ══════════════════════════ */
+  function bindGlobal() {
+    var tabs = document.querySelectorAll('.tab');
+    for (var i = 0; i < tabs.length; i++) {
+      tabs[i].addEventListener('click', function (ev) {
+        setTab(ev.currentTarget.getAttribute('data-tab'));
+      });
+    }
+
+    $('btnStation').addEventListener('click', openSheet);
+    $('btnFav').addEventListener('click', function () { toggleFav(state.code); });
+    $('btnFavCal').addEventListener('click', function () { toggleFav(state.code); });
+    $('btnFavAdd').addEventListener('click', openSheet);
+    $('btnRefresh').addEventListener('click', function () {
+      toast('최신 예보로 새로고침 중…');
+      reloadDay(true);
+    });
+
+    $('stationSearch').addEventListener('input', function (ev) {
+      renderStationList(ev.target.value);
+    });
+
+    $('btnNearest').addEventListener('click', function () {
+      if (!navigator.geolocation) { toast('이 기기에서는 위치를 쓸 수 없어요'); return; }
+      var btnLabel = $('nearestLabel');
+      btnLabel.textContent = '위치 확인 중…';
+      navigator.geolocation.getCurrentPosition(function (pos) {
+        geoPos = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+        var sorted = (window.STATIONS || []).slice().sort(function (a, b) {
+          return haversine(geoPos, a) - haversine(geoPos, b);
+        });
+        var near = sorted.slice(0, 3);
+        $('nearestBox').hidden = false;
+        $('nearestBox').innerHTML = '<div class="nearest-row">내 위치에서 가장 가까운 관측소</div>' +
+          near.map(function (s) {
+            var dist = haversine(geoPos, s);
+            return '<button class="station-row' + (s.code === state.code ? ' is-active' : '') + '" data-code="' + s.code + '">' +
+              '<span class="sr-star">◎</span><span><span class="sr-name">' + s.name + '</span><br>' +
+              '<span class="sr-alias">' + s.alias + '</span></span>' +
+              '<span class="sr-dist">' + (dist < 10 ? dist.toFixed(1) : Math.round(dist)) + ' km</span></button>';
+          }).join('');
+        var rows = $('nearestBox').querySelectorAll('.station-row');
+        for (var k = 0; k < rows.length; k++) {
+          rows[k].addEventListener('click', function (ev) {
+            selectStation(ev.currentTarget.getAttribute('data-code'));
+          });
+        }
+        renderStationList($('stationSearch').value);
+        btnLabel.textContent = '내 위치에서 가까운 관측소';
+      }, function () {
+        toast('위치를 가져오지 못했어요. 권한을 확인해 주세요.');
+        btnLabel.textContent = '내 위치에서 가까운 관측소';
+      }, { enableHighAccuracy: true, timeout: 9000, maximumAge: 60000 });
+    });
+
+    var closers = document.querySelectorAll('[data-close]');
+    for (var c = 0; c < closers.length; c++) closers[c].addEventListener('click', closeSheet);
+
+    $('calPrev').addEventListener('click', function () {
+      var cur = state.cal.cursor || new Date();
+      state.cal.cursor = new Date(cur.getFullYear(), cur.getMonth() - 1, 1);
+      state.cal.ranges = {};
+      renderCalendar();
+    });
+    $('calNext').addEventListener('click', function () {
+      var cur = state.cal.cursor || new Date();
+      state.cal.cursor = new Date(cur.getFullYear(), cur.getMonth() + 1, 1);
+      state.cal.ranges = {};
+      renderCalendar();
+    });
+
+    $('btnArFromCal').addEventListener('click', function () {
+      var dk = state.cal.selected;
+      state.ar.minutes = 720;
+      syncScrubUI();
+      setArDate(dk);
+      setTab('ar');
+      toast(fmtMD(keyToDate(dk)) + ' 물때를 AR로 보여드려요');
+    });
+
+    bindChartTip();
+    bindARDrag();
+    bindARControls();
+
+    window.addEventListener('resize', function () {
+      if (state.day) renderTide();
+      if (state.tab === 'ar') { arEls = null; buildAROverlay(); resizeAR(); }
+      if (state.tab === 'cal') {
+        loadCalendarDay(state.cal.selected);
+      }
+    });
+
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden) {
+        state.nowMs = Date.now();
+        if (state.day) renderTide();
+      }
+    });
+
+    /* 1분마다 현재 조위/카운트다운 갱신 */
+    setInterval(function () {
+      state.nowMs = Date.now();
+      if (state.tab === 'tide' && state.day) renderTide();
+    }, 60000);
+
+    /* 설치 배너 */
+    window.addEventListener('beforeinstallprompt', function (e) {
+      e.preventDefault();
+      window.__installPrompt = e;
+      $('btnInstall').hidden = false;
+    });
+    $('btnInstall').addEventListener('click', function () {
+      var p = window.__installPrompt;
+      if (p) {
+        p.prompt();
+        p.userChoice.then(function () { $('btnInstall').hidden = true; });
+        window.__installPrompt = null;
+      } else {
+        toast('브라우저 메뉴에서 "홈 화면에 추가"를 눌러주세요');
+      }
+    });
+
+    /* 서비스 워커 */
+    if ('serviceWorker' in navigator) {
+      var isSecure = location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+      if (isSecure) {
+        window.addEventListener('load', function () {
+          navigator.serviceWorker.register('./sw.js').catch(function () {});
+        });
+      }
+    }
+  }
+
+  function init() {
+    renderStationHeader();
+    renderFavs();
+    syncScrubUI();
+    bindGlobal();
+    reloadDay(false);
+    /* 첫 화면이 그려진 뒤 자이로 가능 여부 확인 */
+    setTimeout(function () { startGyroIfPossible(); }, 1200);
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+
+})();

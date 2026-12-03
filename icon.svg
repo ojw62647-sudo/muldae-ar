@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="물때 AR">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0.35" y2="1">
+      <stop offset="0" stop-color="#071b30"/>
+      <stop offset="0.55" stop-color="#0c3454"/>
+      <stop offset="1" stop-color="#114b6d"/>
+    </linearGradient>
+    <radialGradient id="sunGlow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ffd479" stop-opacity="0.55"/>
+      <stop offset="0.55" stop-color="#ffb347" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#ffb347" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="wave1" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4ff0e2"/>
+      <stop offset="1" stop-color="#1f7fd0"/>
+    </linearGradient>
+    <linearGradient id="wave2" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a9fd8" stop-opacity="0.85"/>
+      <stop offset="1" stop-color="#0b3f68" stop-opacity="0.95"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <circle cx="352" cy="236" r="150" fill="url(#sunGlow)"/>
+  <circle cx="352" cy="236" r="66" fill="#ffd479"/>
+
+  <line x1="0" y1="298" x2="512" y2="298" stroke="#dff2ff" stroke-opacity="0.35" stroke-width="3"/>
+
+  <path d="M0 318 C 64 292, 112 342, 176 320 S 280 288, 344 316 S 448 348, 512 318 L512 512 L0 512 Z"
+        fill="url(#wave2)"/>
+  <path d="M0 350 C 72 326, 120 372, 188 350 S 296 320, 360 348 S 456 378, 512 352 L512 512 L0 512 Z"
+        fill="url(#wave1)" fill-opacity="0.92"/>
+
+  <path d="M96 214 V178 H132" fill="none" stroke="#eaf2ff" stroke-opacity="0.55" stroke-width="11"
+        stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M380 178 H416 V214" fill="none" stroke="#eaf2ff" stroke-opacity="0.55" stroke-width="11"
+        stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
