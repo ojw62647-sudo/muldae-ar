@@ -3,9 +3,12 @@
 국립해양조사원 **조석예보(고·저조)** 공공데이터로 오늘의 밀물·썰물을 확인하고,
 **카메라 AR**로 "몇 시에 물이 어디까지 들어오는지"를 미리 보는 PWA(설치형 웹앱)입니다.
 
-**▶ 바로 열기: <https://ojw62647-sudo.github.io/muldae-ar/>** (폰에서 열고 "홈 화면에 추가" 하면 앱처럼 설치됩니다)
+**▶ 운영 주소: Vercel 배포 후 `https://muldae-ar.vercel.app/`** (폰에서 열고 "홈 화면에 추가" 하면 앱처럼 설치됩니다)
 
-- 빌드 도구 없음: 정적 파일만으로 동작 (`index.html` + `styles.css` + `app.js` + `stations.js`)
+> GitHub Pages 주소(`https://ojw62647-sudo.github.io/muldae-ar/`)는 정적 미리보기라 중계 서버가 없어
+> 조석 데이터가 나오지 않습니다. 데이터까지 보려면 위 Vercel 주소를 쓰거나, 앱의 '데이터 연결'에서 중계 서버 주소를 지정하세요.
+
+- 빌드 도구 없음: 정적 파일 + Vercel 함수 하나(`api/tide.js`)로 동작 (`index.html` + `styles.css` + `app.js` + `stations.js`)
 - 외부 라이브러리 0개, 프레임워크 0개 (바닐라 JS, ES2017)
 - GitHub Pages / Netlify / Cloudflare Pages 어디든 폴더째 올리면 바로 동작
 - 카메라·자이로는 **https 에서만** 동작합니다(GitHub Pages 주소 권장)
@@ -22,12 +25,28 @@
 
 - 조석예보(고·저조): `https://apis.data.go.kr/1192136/tideFcstHghLw/GetTideFcstHghLwApiService`
 - 관측소 40곳(`stations.js`) — 국립해양조사원 조위관측소 코드(`DT_####`)와 좌표
-- 검증: `python3 tools/verify_stations.py` → 40곳 × 2일 = **80/80 정상(resultCode 00)**
+- 검증: `DATA_GO_KR_API_KEY=... python3 tools/verify_stations.py` → 40곳 × 2일 = **80/80 정상(resultCode 00)**
+  (인증키는 파일에 두지 않고 환경변수로만 받습니다)
 - 고·저조 사이의 수면은 **코사인 보간**으로 이어 부드러운 조석 곡선을 만듭니다.
   극값(만조·간조)은 예보값 그대로이고, 사이 값은 근사치입니다.
   (동해 일부 관측소는 하루에 고·저조가 2건만 나오며, 이 경우에도 곡선은 정상 동작합니다.)
-- API 키는 `app.js` 상단 `API_KEY` 상수에 있습니다. 공공데이터포털에서 발급한 **일반 인증키(개발계정)** 이며,
-  정적 앱이라 소스에 그대로 노출됩니다. 하루 10,000회 한도 안에서 사용합니다.
+- **API 키는 소스에 없습니다.** 브라우저는 중계 서버 `./api/tide` 만 부르고,
+  data.go.kr 인증키는 서버 환경변수 `DATA_GO_KR_API_KEY` 에만 있습니다.
+  같은 관측소·날짜 응답은 `s-maxage=300` 으로 CDN 캐시되어 하루 호출 한도를 아낍니다.
+
+## 중계 서버(Vercel) 설정
+
+Vercel 에 이 저장소를 연결하고 환경변수 한 개만 넣으면 `/api/tide` 가 살아납니다.
+
+1. <https://vercel.com/new> → GitHub 계정으로 로그인 → `ojw62647-sudo/muldae-ar` Import
+2. Framework Preset: **Other** (그대로 두면 됨) → **Environment Variables**
+   - Name: `DATA_GO_KR_API_KEY`
+   - Value: 공공데이터포털에서 발급받은 일반 인증키
+3. **Deploy** → 나오는 주소(`https://muldae-ar.vercel.app` 등)를 앱 주소로 사용
+
+중계 서버가 없는 정적 호스팅(GitHub Pages 등)에서도 쓸 수 있습니다.
+앱의 **달력·즐겨찾기 탭 → 데이터 연결** 에 중계 서버 주소를 넣거나,
+중계 서버가 아예 없을 때만 이 기기에 API 키를 저장해 직접 호출할 수 있습니다(비상용).
 
 ## AR 계산 방식
 
@@ -45,12 +64,13 @@
 ```
 index.html          화면 뼈대(3탭 + 관측소 시트)
 styles.css          다크 오션 테마, 모바일 우선, safe-area 대응
-app.js              API·조석 모델·차트·AR·달력 로직
+app.js              조석 모델·차트·AR·달력 로직(API 키 없음, `./api/tide` 호출)
+api/tide.js         Vercel Serverless Function — 조석예보 중계(키는 환경변수)
 stations.js         검증된 관측소 40곳
 manifest.json       PWA 매니페스트
 sw.js               서비스 워커(앱 껍데기 캐시, 조석 API는 항상 네트워크)
 icon.svg / icon-*.png
-tools/verify_stations.py   관측소 코드 일괄 검증
+tools/verify_stations.py   관측소 코드 일괄 검증(키는 환경변수)
 tools/gen_icons.py         아이콘 PNG 생성
 screens/                   실제 화면 캡처
 ```
@@ -58,8 +78,11 @@ screens/                   실제 화면 캡처
 ## 배포
 
 ```bash
-# 이 저장소는 이미 배포되어 있습니다
+# 정적 미리보기(GitHub Pages) — 중계 서버가 없어 데이터는 안 나옴
 https://ojw62647-sudo.github.io/muldae-ar/
+
+# 데이터까지 동작하는 운영 주소: Vercel (위 '중계 서버(Vercel) 설정' 참고)
+#   예) https://muldae-ar.vercel.app/
 
 # 다른 곳에 배포하려면
 Settings → Pages → Branch: main / (root)

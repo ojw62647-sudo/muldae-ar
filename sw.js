@@ -1,8 +1,8 @@
 /* 물때 AR — 서비스 워커
  * 앱 껍데기(index/css/js/아이콘)는 캐시해서 오프라인에서도 열리고,
- * 조석 API(apis.data.go.kr)는 항상 네트워크에서 새로 받아옵니다.
+ * 조석 데이터(/api/tide 중계 서버 · apis.data.go.kr)는 항상 네트워크에서 새로 받아옵니다.
  */
-var VERSION = 'tidear-v1.0.0';
+var VERSION = 'tidear-v1.1.0';
 var CORE = [
   './',
   './index.html',
@@ -41,6 +41,9 @@ self.addEventListener('fetch', function (event) {
 
   /* 조석 API — 캐시하지 않고 네트워크로만 */
   if (url.hostname.indexOf('data.go.kr') >= 0) return;
+
+  /* 중계 서버(/api/tide 등) — 같은 주소든 다른 주소든 캐시를 거치지 않음 */
+  if (/(^|\/)api\//.test(url.pathname)) return;
 
   /* 다른 도메인 리소스는 건드리지 않음 */
   if (url.origin !== self.location.origin) return;

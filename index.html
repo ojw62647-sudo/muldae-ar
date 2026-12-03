@@ -198,6 +198,23 @@
         <p class="empty-note" id="favEmpty">자주 가는 촬영지 근처 관측소를 즐겨찾기에 추가해 두세요.</p>
       </div>
 
+      <div class="card conn-card">
+        <div class="card-head"><h2>데이터 연결</h2><span class="muted conn-state" id="connState">확인 중…</span></div>
+        <label class="conn-row">
+          <span>중계 서버</span>
+          <input id="setProxy" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://muldae-ar.vercel.app/api/tide">
+        </label>
+        <label class="conn-row">
+          <span>API 키</span>
+          <input id="setKey" type="password" autocomplete="off" spellcheck="false" placeholder="중계 서버가 없을 때만 쓰는 키">
+        </label>
+        <div class="conn-actions">
+          <button class="btn-primary" id="btnConnSave" type="button">저장하고 다시 불러오기</button>
+          <button class="btn-ghost" id="btnConnClear" type="button">초기화</button>
+        </div>
+        <p class="set-note">앱은 같은 주소의 <code>/api/tide</code> 중계 서버를 먼저 쓰고, 그 서버가 없을 때만 여기 넣은 API 키로 직접 받아옵니다. 키는 이 기기에만 저장되고 중계 서버로 보내지 않아요.</p>
+      </div>
+
       <p class="foot-note">국립해양조사원 조석예보 기준 · 조차는 그날 만조와 간조의 높이 차이예요.</p>
     </div>
   </section>

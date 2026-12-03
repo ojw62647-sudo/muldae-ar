@@ -2,20 +2,23 @@
 """stations.js 의 모든 obsCode 를 국립해양조사원 「조석예보(고·저조)」 API 로 검증한다.
 
 사용법:
-    python3 tools/verify_stations.py            # 기준일: 오늘, 7일 뒤
-    python3 tools/verify_stations.py 20261205   # 날짜 지정
+    DATA_GO_KR_API_KEY=<공공데이터포털 인증키> python3 tools/verify_stations.py
+    DATA_GO_KR_API_KEY=... python3 tools/verify_stations.py 20261205   # 날짜 지정
 
-모든 관측소가 resultCode "00" 으로 응답하고 고·저조가 3건 이상이면 성공(exit 0).
+인증키는 환경변수로만 받습니다(파일에 저장하지 않음).
+모든 관측소가 resultCode "00" 으로 응답하고 고·저조가 2건 이상이면 성공(exit 0).
 """
 import json
+import os
 import re
 import sys
 import time
+import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 API = "https://apis.data.go.kr/1192136/tideFcstHghLw/GetTideFcstHghLwApiService"
-KEY = "18206afb9c6ab5b640ef515220b1d6e929b1fdbbe1322879a479655fc18dab9b"
+KEY = os.environ.get("DATA_GO_KR_API_KEY", "").strip()
 
 with open("stations.js", encoding="utf-8") as f:
     src = f.read()
@@ -26,8 +29,8 @@ stations = re.findall(
 
 
 def check(code, name, date):
-    url = (f"{API}?serviceKey={KEY}&type=json&obsCode={code}"
-           f"&reqDate={date}&numOfRows=20&pageNo=1")
+    url = (f"{API}?serviceKey={urllib.parse.quote(KEY, safe='')}&type=json"
+           f"&obsCode={code}&reqDate={date}&numOfRows=20&pageNo=1")
     try:
         with urllib.request.urlopen(url, timeout=25) as r:
             d = json.loads(r.read().decode("utf-8"))
@@ -45,6 +48,10 @@ def check(code, name, date):
 
 
 def main():
+    if not KEY:
+        print("환경변수 DATA_GO_KR_API_KEY 가 필요합니다.", file=sys.stderr)
+        print("  예) DATA_GO_KR_API_KEY=발급받은키 python3 tools/verify_stations.py", file=sys.stderr)
+        sys.exit(2)
     dates = [sys.argv[1]] if len(sys.argv) > 1 else [
         time.strftime("%Y%m%d"),
         time.strftime("%Y%m%d", time.localtime(time.time() + 7 * 86400)),
