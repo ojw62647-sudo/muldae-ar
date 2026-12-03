@@ -694,7 +694,7 @@
     var water = document.createElementNS(ns, 'linearGradient');
     water.setAttribute('id', 'arWater'); water.setAttribute('x1', '0'); water.setAttribute('y1', '0');
     water.setAttribute('x2', '0'); water.setAttribute('y2', '1');
-    [['0%', 'rgb(60,228,218)', '0.52'], ['16%', 'rgb(42,168,214)', '0.32'], ['100%', 'rgb(6,30,60)', '0.74']].forEach(function (p) {
+    [['0%', 'rgb(74,240,228)', '0.62'], ['9%', 'rgb(44,190,220)', '0.38'], ['32%', 'rgb(16,92,140)', '0.34'], ['100%', 'rgb(3,18,38)', '0.88']].forEach(function (p) {
       var s = document.createElementNS(ns, 'stop');
       s.setAttribute('offset', p[0]);
       s.setAttribute('stop-color', p[1]);
@@ -723,10 +723,10 @@
     var waterPath = svgEl('path', { id: 'arWaterPath', d: '', fill: 'url(#arWater)' });
     var rippleG = svgEl('g', { id: 'arRipples' });
     var ripples = [];
-    for (var ri = 0; ri < 3; ri++) {
+    for (var ri = 0; ri < 5; ri++) {
       ripples.push(svgEl('path', {
-        d: '', fill: 'none', stroke: 'rgba(180,255,247,' + (0.13 - ri * 0.03) + ')',
-        'stroke-width': (1.6 - ri * 0.3), 'stroke-linecap': 'round'
+        d: '', fill: 'none', stroke: 'rgba(180,255,247,' + (0.14 - ri * 0.022) + ')',
+        'stroke-width': (1.8 - ri * 0.26), 'stroke-linecap': 'round'
       }));
       rippleG.appendChild(ripples[ri]);
     }
@@ -946,7 +946,7 @@
     /* 물 위 잔물결 */
     if (arEls.ripples) {
       for (var r = 0; r < arEls.ripples.length; r++) {
-        var ry = top + 26 + r * 30;
+        var ry = top + 22 + Math.pow(r, 1.7) * 26;
         var rp = arEls.ripples[r];
         if (ry > H + 10) { rp.setAttribute('d', ''); continue; }
         var rd = 'M-10,' + ry.toFixed(1);
@@ -1016,7 +1016,8 @@
     $('arTime').textContent = pad(Math.floor(state.ar.minutes / 60)) + ':' + pad(state.ar.minutes % 60);
     $('arLevel').textContent = Math.round(selLevel);
     var dEl = $('arDelta');
-    if (Math.abs(diffM) < 0.02) {
+    var nearNow = Math.abs(selMs - nowMs) < 6 * 60000;
+    if (nearNow || Math.abs(diffM) < 0.02) {
       dEl.textContent = '지금 수면과 같아요';
       dEl.className = 'ar-ro-sub';
     } else {
