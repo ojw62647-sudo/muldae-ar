@@ -185,8 +185,10 @@
     if (memCache[key]) return Promise.resolve(memCache[key]);
     var store = getCacheStore();
     var hit = store[key];
-    var isPast = dk < dateKey(new Date());
-    var ttl = isPast ? 1000 * 60 * 60 * 24 * 20 : 1000 * 60 * 12;
+    var todayK = dateKey(new Date());
+    /* 지난 날짜는 사실상 고정, 오늘은 12분, 다른 날짜는 7일 캐시 */
+    var ttl = dk < todayK ? 1000 * 60 * 60 * 24 * 20
+      : (dk === todayK ? 1000 * 60 * 12 : 1000 * 60 * 60 * 24 * 7);
     if (hit && hit.x && (Date.now() - (hit.t || 0) < ttl)) {
       memCache[key] = hit.x;
       return Promise.resolve(hit.x);
