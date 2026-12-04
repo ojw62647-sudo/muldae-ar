@@ -52,6 +52,67 @@
         </div>
       </div>
 
+      <div class="card kids" id="kidsCard">
+        <div class="kids-row">
+          <span class="kids-emoji" id="kidsEmoji" aria-hidden="true">🦀</span>
+          <div class="kids-top">
+            <div class="kids-title" id="kidsTitle">갯벌·모래놀이 확인 중…</div>
+            <span class="kids-tag" id="kidsTag">—</span>
+          </div>
+        </div>
+        <div class="kids-sub" id="kidsSub">조석 정보를 불러오고 있어요</div>
+        <div class="kids-note" id="kidsNote"></div>
+      </div>
+
+      <div class="card beach" id="beachCard">
+        <div class="card-head">
+          <h2>🏖️ 탑뷰 백사장</h2>
+          <span class="badge" id="beachTrend">—</span>
+        </div>
+        <div class="beach-stage">
+          <svg id="beachSvg" viewBox="0 0 340 250" role="img" aria-label="해수욕장을 위에서 내려다본 그림. 시간에 따라 물이 모래사장 어디까지 오는지 보여줍니다."></svg>
+        </div>
+        <p class="beach-cap">점선은 <b>만조 때 물이 오는 선</b>이에요 · 아래로 갈수록 바다</p>
+        <div class="beach-read">
+          <div class="br-item"><span class="br-k">시각</span><b id="beachTime">--:--</b></div>
+          <div class="br-item"><span class="br-k">수위</span><b id="beachCm">—</b><i>cm</i></div>
+          <div class="br-item"><span class="br-k">물참</span><b id="beachPct">—</b><i>%</i></div>
+          <button class="beach-now" id="beachNow" type="button">지금</button>
+        </div>
+        <p class="beach-sum" id="beachSum">—</p>
+        <input class="scrub beach-slider" id="beachSlider" type="range" min="0" max="1430" step="10" value="0" aria-label="탑뷰 시각 미리보기">
+        <div class="beach-ticks" aria-hidden="true"><span>0시</span><span>6시</span><span>12시</span><span>18시</span><span>24시</span></div>
+        <div class="beach-jumps" id="beachJumps"></div>
+      </div>
+
+      <div class="card fish" id="fishCard">
+        <div class="card-head">
+          <h2>🎣 낚시 타이밍</h2>
+          <span class="badge fish-peak" id="fishPeak" hidden>지금 피크!</span>
+        </div>
+        <svg id="fishTl" viewBox="0 0 300 26" role="img" aria-label="오늘의 초들물·초날물 시간대"></svg>
+        <div class="fish-list" id="fishList"><div class="loading-row">불러오는 중…</div></div>
+        <div class="wx-head"><span>바다 날씨</span><span class="muted" id="wxMeta">—</span></div>
+        <div class="wx-grid">
+          <div class="wx-tile">
+            <span class="wx-k">기온</span>
+            <b class="wx-v" id="wxTemp">—</b>
+            <span class="wx-s" id="wxSky">불러오는 중</span>
+          </div>
+          <div class="wx-tile">
+            <span class="wx-k">바람</span>
+            <b class="wx-v"><svg class="wx-arrow" id="wxArrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4M12 4 7 9.6M12 4l5 5.6"/></svg><span id="wxWind">—</span></b>
+            <span class="wx-s" id="wxWindDir">—</span>
+          </div>
+          <div class="wx-tile">
+            <span class="wx-k">파고</span>
+            <b class="wx-v" id="wxWave">—</b>
+            <span class="wx-s" id="wxWaveNote">—</span>
+          </div>
+        </div>
+        <p class="fish-note">초들물 = 간조 직후 2시간 · 초날물 = 만조 직후 2시간. 물이 돌기 시작할 때가 낚시 적기예요. 날씨·파고는 Open-Meteo 실시간 값입니다.</p>
+      </div>
+
       <div class="card">
         <div class="card-head">
           <h2>오늘의 조석 곡선</h2>

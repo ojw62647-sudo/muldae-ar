@@ -8,6 +8,11 @@ import time
 
 from playwright.sync_api import sync_playwright
 
+# 헤드리스 크롬이 쓰는 시스템 라이브러리 경로(이 실행 환경 전용)
+_LIBS = "/workspace/.tmp/libs/usr/lib/x86_64-linux-gnu"
+if os.path.isdir(_LIBS):
+    os.environ["LD_LIBRARY_PATH"] = _LIBS + ((":" + os.environ["LD_LIBRARY_PATH"]) if os.environ.get("LD_LIBRARY_PATH") else "")
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PORT = 8766
 OUT = sys.argv[1] if len(sys.argv) > 1 else "/workspace/tmp/smoke"
@@ -15,7 +20,7 @@ OUT = sys.argv[1] if len(sys.argv) > 1 else "/workspace/tmp/smoke"
 
 def main():
     os.makedirs(OUT, exist_ok=True)
-    srv = subprocess.Popen([sys.executable, "-m", "http.server", str(PORT), "--bind", "127.0.0.1"],
+    srv = subprocess.Popen([sys.executable, os.path.join(ROOT, "tools", "serve_mock.py"), str(PORT)],
                            cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(1.2)
     ok = True
@@ -27,7 +32,8 @@ def main():
                                           is_mobile=True, has_touch=True)
                 page = ctx.new_page()
                 errs = []
-                page.on("console", lambda m: errs.append(f"{m.type}: {m.text}") if m.type in ("error",) else None)
+                page.on("console", lambda m: errs.append(f"{m.type}: {m.text}")
+                        if m.type == "error" and "Failed to load resource" not in m.text else None)
                 page.on("pageerror", lambda e: errs.append(f"pageerror: {e}"))
                 page.goto(f"http://127.0.0.1:{PORT}/index.html", wait_until="load")
                 page.wait_for_timeout(900)

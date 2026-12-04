@@ -401,6 +401,7 @@
       ranges: {}           /* dk -> {min,max,range,verts} */
     },
     dataSource: null,       /* 'proxy' | 'direct' | 'error' — 데이터 연결 상태 표시용 */
+    beach: { minutes: null, touched: false },
     ar: {
       dateKey: dateKey(new Date()),
       day: null,           /* AR 에서 볼 날의 조석 모델 */
@@ -506,6 +507,7 @@
       $('rangeVal').textContent = '—';
       setTrendPill('flat', '자료 없음');
       renderConnState();
+      setTideExtras(false);
       return;
     }
 
@@ -552,6 +554,20 @@
       uid: 'main',
       mini: false
     });
+
+    /* 탑뷰·아이들 안전·낚시 카드 */
+    setTideExtras(true);
+    renderKids();
+    renderBeach();
+    renderFishing();
+  }
+
+  function setTideExtras(on) {
+    var b = document.querySelector('.card.beach');
+    var f = document.querySelector('.card.fish');
+    if (b) b.hidden = !on;
+    if (f) f.hidden = !on;
+    if (!on) renderKids();
   }
 
   function setTrendPill(kind, text) {
@@ -597,6 +613,606 @@
         '</div>';
     }
     box.innerHTML = html;
+  }
+
+  /* ══════════════════════════ 1-b. 탑뷰 백사장 · 아이들 안전 · 낚시 ══════════════════════════ */
+
+  var BEACH_W = 340, BEACH_H = 250;
+  var BEACH_Y_TOP = 46;      /* 만조(100%)일 때 물가 */
+  var BEACH_Y_BOT = 224;     /* 간조(0%)일 때 물가 */
+  var BEACH_PHASE = 0.9;
+  var beachEls = null;
+
+  var WX_TTL = 9 * 60 * 1000;
+  var wxCache = { code: null, t: 0, data: null, loading: false, failed: false };
+
+  var WMO_SKY = {
+    0: '맑음', 1: '대체로 맑음', 2: '구름 조금', 3: '흐림',
+    45: '안개', 48: '안개',
+    51: '약한 이슬비', 53: '이슬비', 55: '강한 이슬비', 56: '어는 이슬비', 57: '어는 이슬비',
+    61: '약한 비', 63: '비', 65: '강한 비', 66: '어는 비', 67: '어는 비',
+    71: '약한 눈', 73: '눈', 75: '강한 눈', 77: '싸락눈',
+    80: '소나기', 81: '소나기', 82: '강한 소나기', 85: '눈 소나기', 86: '눈 소나기',
+    95: '뇌우', 96: '뇌우·우박', 99: '뇌우·우박'
+  };
+  var WIND_NAMES = ['북', '북동', '동', '남동', '남', '남서', '서', '북서'];
+
+  function dayStats(day) {
+    var ex = (day && day.extremes) || [];
+    var hs = ex.map(function (e) { return e.h; });
+    var maxH = hs.length ? Math.max.apply(null, hs) : 0;
+    var minH = hs.length ? Math.min.apply(null, hs) : 0;
+    return {
+      extremes: ex,
+      maxH: maxH,
+      minH: minH,
+      range: Math.max(1, maxH - minH),
+      kind: tideKindOf(keyToDate(day.dateKey))
+    };
+  }
+
+  /* 고·저조 시각 — 오늘이 아니면 '내일 01:20' 처럼 날짜를 붙인다 */
+  function eventClock(t, nowMs) {
+    var d = new Date(t);
+    var pre = dateKey(d) === dateKey(new Date(nowMs)) ? '' : (t > nowMs ? '내일 ' : '어제 ');
+    return pre + fmtHM(t);
+  }
+
+  function seededRandom(seed) {
+    var s = seed % 2147483647;
+    if (s <= 0) s += 2147483646;
+    return function () {
+      s = (s * 16807) % 2147483647;
+      return (s - 1) / 2147483646;
+    };
+  }
+
+  /* ── 탑뷰 장면(SVG): 위에서 내려다본 백사장 ── */
+  function beachWavePts(y, amp, phase) {
+    var pts = [];
+    for (var x = -8; x <= BEACH_W + 8; x += 6) {
+      pts.push([x, y + Math.sin(phase + x * 0.034) * amp + Math.sin(phase * 1.6 + x * 0.069) * amp * 0.4]);
+    }
+    return pts;
+  }
+  function beachPath(pts) {
+    var d = 'M' + pts[0][0] + ',' + pts[0][1].toFixed(1);
+    for (var i = 1; i < pts.length; i++) d += 'L' + pts[i][0] + ',' + pts[i][1].toFixed(1);
+    return d;
+  }
+  function beachTail(pts) {
+    var d = '';
+    for (var i = 0; i < pts.length; i++) d += 'L' + pts[i][0] + ',' + pts[i][1].toFixed(1);
+    return d;
+  }
+
+  function buildBeach() {
+    var svg = $('beachSvg');
+    if (!svg) return;
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+    var W = BEACH_W, H = BEACH_H, YT = BEACH_Y_TOP;
+    var rnd = seededRandom(48271);
+
+    function add(tag, attrs, parent) {
+      var n = svgEl(tag, attrs || {});
+      (parent || svg).appendChild(n);
+      return n;
+    }
+    var defs = add('defs');
+    function grad(id, stops, attrs) {
+      var a = { id: id };
+      if (attrs) for (var k in attrs) if (attrs.hasOwnProperty(k)) a[k] = attrs[k];
+      var g = svgEl('linearGradient', a);
+      for (var i = 0; i < stops.length; i++) {
+        var so = svgEl('stop', { offset: stops[i][0], 'stop-color': stops[i][1] });
+        if (stops[i].length > 2) so.setAttribute('stop-opacity', stops[i][2]);
+        g.appendChild(so);
+      }
+      defs.appendChild(g);
+      return g;
+    }
+
+    var bl = svgEl('filter', { id: 'bwBlur', x: '-10%', y: '-60%', width: '120%', height: '220%' });
+    bl.appendChild(svgEl('feGaussianBlur', { stdDeviation: '2.4' }));
+    defs.appendChild(bl);
+
+    grad('bwPave', [['0%', '#3c5069'], ['55%', '#31445c'], ['100%', '#26364a']], { x1: 0, y1: 0, x2: 0, y2: 1 });
+    grad('bwSand', [['0%', '#ddcaa6'], ['30%', '#d3ba90'], ['100%', '#bda073']], { x1: 0, y1: 0, x2: 0, y2: 1 });
+    grad('bwSea', [['0%', 'rgba(152,241,236,0.55)'], ['12%', 'rgba(60,186,214,0.72)'], ['46%', 'rgba(22,104,150,0.88)'], ['100%', 'rgba(4,30,58,0.96)']], { x1: 0, y1: 0, x2: 0, y2: 1 });
+    grad('bwWet', [['0%', 'rgba(120,96,64,0)'], ['100%', 'rgba(78,58,36,0.55)']], { x1: 0, y1: 0, x2: 0, y2: 1 });
+
+    /* 1) 산책로 · 방파제 */
+    add('rect', { x: -2, y: -2, width: W + 4, height: YT + 2, fill: 'url(#bwPave)' });
+    for (var ty = 11; ty < YT - 8; ty += 12) {
+      add('line', { x1: 0, y1: ty, x2: W, y2: ty, stroke: 'rgba(255,255,255,.045)', 'stroke-width': 1 });
+    }
+    for (var tx = 16; tx < W; tx += 28) {
+      add('line', { x1: tx, y1: 0, x2: tx, y2: YT - 9, stroke: 'rgba(255,255,255,.028)', 'stroke-width': 1 });
+    }
+    add('rect', { x: 0, y: YT - 9, width: W, height: 2.4, fill: 'rgba(226,240,255,.18)' });
+    add('line', { x1: 0, y1: YT - 4.6, x2: W, y2: YT - 4.6, stroke: 'rgba(226,240,255,.42)', 'stroke-width': 1.1, 'stroke-dasharray': '1.2 6' });
+    [44, 156, 288].forEach(function (lx) {
+      add('circle', { cx: lx, cy: YT - 15, r: 6, fill: 'rgba(255,214,140,.13)' });
+      add('circle', { cx: lx, cy: YT - 15, r: 1.9, fill: '#ffd68c' });
+    });
+    [104, 216].forEach(function (bx) {
+      add('rect', { x: bx, y: YT - 17, width: 20, height: 4, rx: 1.6, fill: 'rgba(226,240,255,.22)' });
+      add('rect', { x: bx, y: YT - 20.5, width: 20, height: 1.6, rx: 0.8, fill: 'rgba(226,240,255,.14)' });
+    });
+    add('rect', { x: 258, y: YT - 13, width: 42, height: 12, rx: 2, fill: 'rgba(190,158,112,.3)' });
+    for (var dx = 264; dx < 300; dx += 6) {
+      add('line', { x1: dx, y1: YT - 13, x2: dx, y2: YT - 1, stroke: 'rgba(30,24,16,.22)', 'stroke-width': 1 });
+    }
+    add('rect', { x: 0, y: YT - 2.6, width: W, height: 3.2, fill: 'rgba(196,186,168,.55)' });
+    add('rect', { x: 0, y: YT + 0.4, width: W, height: 4, fill: 'rgba(62,46,30,.3)' });
+
+    /* 2) 모래 */
+    add('rect', { x: 0, y: YT, width: W, height: H - YT, fill: 'url(#bwSand)' });
+    var sandG = add('g');
+    for (var i = 0; i < 130; i++) {
+      var sx = rnd() * W, sy = YT + 8 + rnd() * (H - YT - 16);
+      add('circle', {
+        cx: sx.toFixed(1), cy: sy.toFixed(1), r: (0.35 + rnd() * 0.75).toFixed(2),
+        fill: rnd() > 0.42 ? 'rgba(112,86,54,.22)' : 'rgba(255,247,226,.5)'
+      }, sandG);
+    }
+    for (var wn = 0; wn < 6; wn++) {
+      var wy = YT + 26 + wn * 26 + rnd() * 8;
+      var dw = 'M-6,' + wy.toFixed(1);
+      for (var xx = 0; xx <= W + 12; xx += 24) {
+        dw += 'q12,' + (2.2 + rnd() * 2.6).toFixed(1) + ' 24,0';
+      }
+      add('path', { d: dw, fill: 'none', stroke: 'rgba(255,250,235,.26)', 'stroke-width': 1 }, sandG);
+    }
+    add('ellipse', { cx: 58, cy: 190, rx: 40, ry: 15, fill: 'rgba(64,152,178,.46)' }, sandG);
+    add('ellipse', { cx: 52, cy: 186, rx: 24, ry: 8, fill: 'rgba(126,204,214,.4)' }, sandG);
+    add('ellipse', { cx: 96, cy: 201, rx: 22, ry: 8, fill: 'rgba(64,152,178,.4)' }, sandG);
+    add('ellipse', { cx: 58, cy: 190, rx: 40, ry: 15, fill: 'none', stroke: 'rgba(226,246,248,.42)', 'stroke-width': 0.9 }, sandG);
+    [[40, 205, 3.2, 2.2], [148, 96, 2.6, 1.8], [318, 132, 3, 2], [206, 214, 3.4, 2.4], [26, 120, 2.4, 1.7]].forEach(function (r) {
+      add('ellipse', { cx: r[0], cy: r[1], rx: r[2], ry: r[3], fill: 'rgba(120,112,100,.55)' }, sandG);
+    });
+    for (var f = 0; f < 5; f++) {
+      var fx = 176 + f * 11, fy = 168 + f * 9;
+      add('ellipse', { cx: fx, cy: fy, rx: 2.1, ry: 1.2, fill: 'rgba(150,122,84,.35)', transform: 'rotate(-20 ' + fx + ' ' + fy + ')' }, sandG);
+      add('ellipse', { cx: fx + 5.5, cy: fy + 5, rx: 2.1, ry: 1.2, fill: 'rgba(150,122,84,.35)', transform: 'rotate(-20 ' + (fx + 5.5) + ' ' + (fy + 5) + ')' }, sandG);
+    }
+
+    /* 3) 파라솔 · 돗자리 · 모래성 */
+    function wedge(cx, cy, r, a0, a1) {
+      var x0 = cx + r * Math.cos(a0), y0 = cy + r * Math.sin(a0);
+      var x1 = cx + r * Math.cos(a1), y1 = cy + r * Math.sin(a1);
+      return 'M' + cx.toFixed(2) + ',' + cy.toFixed(2) +
+        'L' + x0.toFixed(2) + ',' + y0.toFixed(2) +
+        'A' + r + ',' + r + ' 0 0 1 ' + x1.toFixed(2) + ',' + y1.toFixed(2) + 'Z';
+    }
+    function parasol(cx, cy, r, c1, c2) {
+      add('ellipse', { cx: cx, cy: cy + r * 1.05, rx: r * 0.95, ry: r * 0.42, fill: 'rgba(74,54,32,.26)' });
+      add('circle', { cx: cx, cy: cy, r: r, fill: c1 });
+      [0, 90, 180, 270].forEach(function (q) {
+        add('path', { d: wedge(cx, cy, r, (q + 18) * M_PER_DEG, (q + 72) * M_PER_DEG), fill: c2 });
+      });
+      add('circle', { cx: cx, cy: cy, r: r * 0.16, fill: '#f6ecd8' });
+      add('circle', { cx: cx, cy: cy, r: r, fill: 'none', stroke: 'rgba(255,255,255,.35)', 'stroke-width': 0.6 });
+    }
+    parasol(96, 82, 15, '#f2ede0', '#e2603f');
+    parasol(214, 66, 12.5, '#f2ede0', '#2fa9a2');
+    parasol(292, 150, 10.5, '#f7f0dd', '#f0a93c');
+    add('rect', { x: 112, y: 90, width: 26, height: 15, rx: 2, fill: 'rgba(240,120,90,.55)', transform: 'rotate(-8 125 97)' });
+    add('rect', { x: 226, y: 74, width: 22, height: 13, rx: 2, fill: 'rgba(90,190,220,.5)', transform: 'rotate(6 237 80)' });
+    add('rect', { x: 152, y: 120, width: 13, height: 9, rx: 1.6, fill: 'rgba(198,166,116,.95)' });
+    add('rect', { x: 153.5, y: 114, width: 4, height: 7, rx: 1, fill: 'rgba(186,154,106,.95)' });
+    add('rect', { x: 159.5, y: 115, width: 4, height: 6, rx: 1, fill: 'rgba(186,154,106,.95)' });
+    add('line', { x1: 155.5, y1: 114, x2: 155.5, y2: 109, stroke: 'rgba(120,96,64,.8)', 'stroke-width': 0.8 });
+    add('path', { d: 'M155.5,109 l5,1.6 -5,1.6 z', fill: 'rgba(226,96,63,.9)' });
+
+    /* 4) 만조선 */
+    add('line', { x1: 0, y1: YT + 6, x2: W, y2: YT + 6, stroke: 'rgba(96,74,48,.45)', 'stroke-width': 1.2, 'stroke-dasharray': '5 5' });
+    var hl = add('text', {
+      x: W - 6, y: YT + 16, 'text-anchor': 'end',
+      fill: 'rgba(88,66,42,.62)', 'font-size': '8.5', 'font-weight': '800',
+      'font-family': 'Pretendard, sans-serif'
+    });
+    hl.textContent = '만조선';
+
+    /* 물이 만조선을 덮으면 라벨은 잠긴다 */
+    hl.style.transition = 'opacity .35s ease';
+
+    /* 5) 바다 몸통 (시간에 따라 위아래로) */
+    var water = add('path', { id: 'bwWater', d: '', fill: 'url(#bwSea)' });
+    var shallow = add('path', { id: 'bwShallow', d: '', fill: 'rgba(150,240,238,.32)' });
+
+    /* 6) 물가 · 거품 · 잔물결 */
+    var foamMove = add('g');
+    var wet = add('path', { d: '', fill: 'url(#bwWet)' }, foamMove);
+    var drift = add('g', { class: 'bw-drift' }, foamMove);
+    var foamGlow = add('path', { d: '', fill: 'none', stroke: 'rgba(180,255,248,.45)', 'stroke-width': 6, 'stroke-linecap': 'round', filter: 'url(#bwBlur)' }, drift);
+    var foam = add('path', { d: '', fill: 'none', stroke: 'rgba(255,255,255,.92)', 'stroke-width': 2.2, 'stroke-linecap': 'round' }, drift);
+    var foam2 = add('path', { d: '', fill: 'none', stroke: 'rgba(226,255,250,.42)', 'stroke-width': 1.1, 'stroke-dasharray': '4 6', 'stroke-linecap': 'round' }, drift);
+    var rippleG = add('g', { class: 'bw-drift-slow' }, foamMove);
+    var ripples = [];
+    var RIP_OFF = [18, 33, 50, 72, 99, 132, 172];
+    for (var rp = 0; rp < RIP_OFF.length; rp++) {
+      ripples.push(add('path', {
+        d: '', fill: 'none',
+        stroke: 'rgba(214,255,250,' + (0.3 - rp * 0.033).toFixed(2) + ')',
+        'stroke-width': (1.5 - rp * 0.12).toFixed(2), 'stroke-linecap': 'round'
+      }, rippleG));
+    }
+    var bubG = add('g', { class: 'bw-drift' }, foamMove);
+    for (var b = 0; b < 26; b++) {
+      add('circle', {
+        cx: (rnd() * (W + 10) - 5).toFixed(1), cy: (6 + rnd() * 44).toFixed(1),
+        r: (0.7 + rnd() * 1.5).toFixed(2),
+        fill: 'rgba(255,255,255,' + (0.16 + rnd() * 0.3).toFixed(2) + ')'
+      }, bubG);
+    }
+
+    /* 물가 기준(0) 모양 — 실제 위치는 updateBeach 에서 translate 로 옮긴다 */
+    var mainPts = beachWavePts(0, 2.0, BEACH_PHASE);
+    foam.setAttribute('d', beachPath(mainPts));
+    foamGlow.setAttribute('d', beachPath(mainPts));
+    foam2.setAttribute('d', beachPath(beachWavePts(9, 2.2, BEACH_PHASE + 0.7)));
+    for (var rr = 0; rr < ripples.length; rr++) {
+      ripples[rr].setAttribute('d', beachPath(beachWavePts(RIP_OFF[rr], 2.6 + rr * 0.3, BEACH_PHASE + 1.1 + rr * 0.35)));
+    }
+    /* 젖은 모래 띠 (물가 바로 위) */
+    var wetTop = beachWavePts(-22, 1.4, BEACH_PHASE + 0.3);
+    wet.setAttribute('d', beachPath(mainPts) + beachTail(wetTop.slice().reverse()) + 'Z');
+
+    beachEls = { water: water, shallow: shallow, foamMove: foamMove, wet: wet, hiLabel: hl };
+  }
+
+  function updateBeach(ms) {
+    var day = state.day;
+    if (!beachEls || !day || !day.extremes.length) return null;
+    var st = dayStats(day);
+    var level = day.model.heightAt(ms);
+    if (level === null) return null;
+    var pct = clamp((level - st.minH) / st.range, 0, 1);
+    var waterY = BEACH_Y_BOT - pct * (BEACH_Y_BOT - BEACH_Y_TOP);
+    var pts = beachWavePts(waterY, 2.0, BEACH_PHASE);
+    beachEls.water.setAttribute('d',
+      beachPath(pts) + 'L' + (BEACH_W + 8) + ',' + (BEACH_H + 8) + 'L-8,' + (BEACH_H + 8) + 'Z');
+    var edge = beachWavePts(waterY + 16, 2.4, BEACH_PHASE + 0.8);
+    beachEls.shallow.setAttribute('d', beachPath(pts) + beachTail(edge.slice().reverse()) + 'Z');
+    beachEls.foamMove.setAttribute('transform', 'translate(0,' + waterY.toFixed(1) + ')');
+    if (beachEls.hiLabel) beachEls.hiLabel.style.opacity = pct > 0.82 ? '0' : '1';
+    return { pct: pct, level: level, waterY: waterY };
+  }
+
+  function beachSummary(pct, trend) {
+    var s;
+    if (pct < 0.12) s = '백사장이 거의 다 드러났어요';
+    else if (pct < 0.32) s = '모래사장이 넓게 드러남';
+    else if (pct < 0.52) s = '모래사장 절반쯤이 잠겼어요';
+    else if (pct < 0.72) s = '물이 꽤 들어왔어요';
+    else if (pct < 0.9) s = '물이 많이 참 · 물가가 가까워요';
+    else s = '만조 무렵 · 물이 가장 높아요';
+    return s + ' · ' + (trend === 'up' ? '물이 차오르는 중' : (trend === 'down' ? '물이 빠지는 중' : '물이 멈춘 때'));
+  }
+
+  function renderBeachJumps(st) {
+    var box = $('beachJumps');
+    if (!box) return;
+    var sig = st.extremes.map(function (e) { return e.t + e.kind; }).join('|');
+    if (box.getAttribute('data-sig') !== sig) {
+      var dayStart = keyToDate(state.day.dateKey).getTime();
+      var html = '';
+      for (var i = 0; i < st.extremes.length; i++) {
+        var e = st.extremes[i];
+        var m = clamp(Math.round((e.t - dayStart) / 600000) * 10, 0, 1430);
+        html += '<button class="beach-jump ' + (e.kind === 'high' ? 'up' : 'down') + '" type="button" data-min="' + m + '">' +
+          (e.kind === 'high' ? '만조' : '간조') + ' ' + fmtHM(e.t) + '</button>';
+      }
+      box.innerHTML = html;
+      box.setAttribute('data-sig', sig);
+      if (!box._bound) {
+        box._bound = true;
+        box.addEventListener('click', function (ev) {
+          var b = ev.target.closest ? ev.target.closest('.beach-jump') : null;
+          if (!b) return;
+          state.beach.touched = true;
+          state.beach.minutes = parseInt(b.getAttribute('data-min'), 10) || 0;
+          renderBeach();
+        });
+      }
+    }
+    var btns = box.querySelectorAll('.beach-jump');
+    for (var k = 0; k < btns.length; k++) {
+      var mm = parseInt(btns[k].getAttribute('data-min'), 10);
+      btns[k].classList.toggle('is-on', Math.abs(mm - state.beach.minutes) < 6);
+    }
+  }
+
+  function renderBeach() {
+    var day = state.day;
+    if (!day || !day.extremes.length) return;
+    if (!state.beach) state.beach = { minutes: null, touched: false };
+    if (!state.beach.touched || state.beach.minutes === null) {
+      var n = new Date();
+      state.beach.minutes = clamp(Math.floor((n.getHours() * 60 + n.getMinutes()) / 10) * 10, 0, 1430);
+    }
+    var ms = keyToDate(day.dateKey).getTime() + state.beach.minutes * 60000;
+    var res = updateBeach(ms);
+    if (!res) return;
+    var trend = trendAt(day.model, ms);
+    var isNow = Math.abs(ms - Date.now()) < 11 * 60000;
+
+    $('beachSlider').value = String(state.beach.minutes);
+    $('beachTime').textContent = pad(Math.floor(state.beach.minutes / 60) % 24) + ':' + pad(state.beach.minutes % 60);
+    $('beachCm').textContent = Math.round(res.level);
+    $('beachPct').textContent = Math.round(res.pct * 100);
+    $('beachSum').textContent = beachSummary(res.pct, trend);
+    var badge = $('beachTrend');
+    badge.textContent = trend === 'up' ? '밀물 중 ▲' : (trend === 'down' ? '썰물 중 ▼' : '만조·간조 무렵');
+    badge.className = 'badge' + (trend === 'down' ? ' jogeum' : '');
+    $('beachNow').classList.toggle('is-off', isNow);
+    renderBeachJumps(dayStats(day));
+  }
+
+  /* ── 아이들·가족 갯벌 안전 배너 ── */
+  function renderKids() {
+    var card = $('kidsCard');
+    if (!card) return;
+    var emojiEl = $('kidsEmoji'), titleEl = $('kidsTitle'), subEl = $('kidsSub'), tagEl = $('kidsTag'), noteEl = $('kidsNote');
+    var day = state.day;
+    if (!day || !day.extremes.length) {
+      card.className = 'card kids';
+      emojiEl.textContent = '🦀';
+      titleEl.textContent = '갯벌·모래놀이 정보 없음';
+      subEl.textContent = '조석 자료를 받지 못했어요';
+      tagEl.textContent = '—';
+      noteEl.textContent = '';
+      return;
+    }
+    var st = dayStats(day);
+    var nowMs = Date.now();
+    var level = day.model.heightAt(nowMs);
+    var pct = clamp((level - st.minH) / st.range, 0, 1);
+    var trend = trendAt(day.model, nowMs);
+    var nextHigh = day.model.nextAfter(nowMs, 'high');
+    var nextLow = day.model.nextAfter(nowMs, 'low');
+    var prevEx = day.model.prevBefore(nowMs);
+    var sari = st.kind.key === 'sari';
+    var cls = 'good', emoji = '🦀', tag = '놀기 좋아요', title = '', sub = '', note = '';
+    var highTxt = nextHigh ? eventClock(nextHigh.t, nowMs) : '';
+    var toHigh = nextHigh ? nextHigh.t - nowMs : null;
+    var lowTxt = nextLow ? eventClock(nextLow.t, nowMs) : '';
+    /* 간조가 90분 안쪽(지났거나 남았거나)인지 — 갯벌이 가장 넓은 때 */
+    var nearLow = null;
+    if (nextLow && nextLow.t - nowMs <= 90 * 60000) nearLow = nextLow.t - nowMs;
+    if (prevEx && prevEx.kind === 'low' && nowMs - prevEx.t <= 90 * 60000) {
+      var past = nowMs - prevEx.t;
+      if (nearLow === null || past < nearLow) nearLow = past;
+    }
+
+    if (trend === 'up' && nextHigh && toHigh <= 90 * 60000) {
+      /* 만조 90분 전 — 가장 위험한 구간 */
+      cls = 'warn'; emoji = '⚠️'; tag = '안전 주의';
+      title = '물이 차오르고 있어요';
+      sub = '만조(' + highTxt + ') ' + Math.max(1, Math.round(toHigh / 60000)) + '분 전 · 갯벌 안전 주의';
+      note = sari
+        ? '사리 물때라 물이 빨리 들어와요. 물가에서 한참 떨어진 곳으로, 아이 손은 꼭 잡아 주세요.'
+        : '물이 빠르게 들어오기 시작해요. 물가에서 한 발 물러나 주세요.';
+    } else if (trend === 'up' && pct > 0.75 && nextHigh) {
+      cls = 'warn'; emoji = '⚠️'; tag = '안전 주의';
+      title = '물이 많이 들어왔어요';
+      sub = '만조(' + highTxt + ')까지 ' + fmtDur(toHigh);
+      note = '모래사장이 거의 잠겼어요. 갯벌 체험은 다음 간조 때 다시 해 주세요.';
+    } else if (trend === 'up' && nextHigh) {
+      cls = 'mid'; emoji = '🌊'; tag = '슬슬 나올 때';
+      title = '물이 들어오기 시작했어요';
+      sub = '만조(' + highTxt + ')까지 ' + fmtDur(toHigh);
+      note = '모래놀이는 만조 1시간 전까지가 좋아요. 그 뒤엔 물가에서 나와 주세요.' + (sari ? ' 오늘은 사리 물때예요.' : '');
+    } else if (trend === 'down' && pct > 0.62) {
+      /* 만조 직후 — 물은 빠지지만 아직 물가가 높다 */
+      cls = 'mid'; emoji = '🌊'; tag = '물 높음';
+      title = '물이 빠지기 시작했어요';
+      sub = nextLow ? '다음 간조(' + lowTxt + ')까지 ' + fmtDur(nextLow.t - nowMs) : '물이 빠지는 중';
+      note = '지금은 아직 물이 높아요. 조금 더 빠지면 모래사장이 넓게 드러나요.';
+    } else if (nextHigh && toHigh < 30 * 60000) {
+      cls = 'warn'; emoji = '⚠️'; tag = '안전 주의';
+      title = '곧 만조예요';
+      sub = '만조(' + highTxt + ') ' + Math.max(1, Math.round(toHigh / 60000)) + '분 전';
+      note = '물이 가장 높아지는 때예요. 갯벌·물가에는 들어가지 마세요.';
+    } else if (nearLow !== null) {
+      cls = 'good';
+      title = '간조 무렵 · 갯벌이 가장 넓어요';
+      sub = nextHigh ? '다음 만조(' + highTxt + ')까지 ' + fmtDur(toHigh) : '조석 자료 없음';
+      note = '물이 가장 낮은 때예요. 갯벌·모래밭이 제일 넓어요.';
+    } else {
+      cls = 'good';
+      title = '모래놀이·갯벌 가능';
+      sub = nextHigh ? '다음 만조(' + highTxt + ')까지 ' + fmtDur(toHigh) : '조석 자료 없음';
+      note = '물이 빠지고 있어 모래사장이 넓어져요. 만조 1시간 전엔 물가에서 나와 주세요.';
+    }
+
+    card.className = 'card kids ' + cls;
+    emojiEl.textContent = emoji;
+    titleEl.textContent = title;
+    subEl.textContent = sub;
+    tagEl.textContent = tag;
+    noteEl.textContent = note;
+  }
+
+  /* ── 낚시 타이밍 · 바다 날씨 ── */
+  function fishingWindows(day) {
+    var out = [];
+    var ex = (day && day.extremes) || [];
+    for (var i = 0; i < ex.length; i++) {
+      out.push({
+        kind: ex[i].kind === 'low' ? 'up' : 'down',
+        start: ex[i].t,
+        end: ex[i].t + 2 * 3600000,
+        h: ex[i].h
+      });
+    }
+    out.sort(function (a, b) { return a.start - b.start; });
+    return out;
+  }
+
+  function drawFishTimeline(wins, dayStart, nowMs) {
+    var svg = $('fishTl');
+    if (!svg) return;
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+    var W = 300, H = 26, y0 = 8, th = 9;
+
+    var defs = svgEl('defs');
+    var gUp = svgEl('linearGradient', { id: 'ftUp', x1: 0, y1: 0, x2: 1, y2: 0 });
+    gUp.appendChild(svgEl('stop', { offset: '0%', 'stop-color': '#3ba9ff' }));
+    gUp.appendChild(svgEl('stop', { offset: '100%', 'stop-color': '#35e0d6' }));
+    defs.appendChild(gUp);
+    var gDn = svgEl('linearGradient', { id: 'ftDown', x1: 0, y1: 0, x2: 1, y2: 0 });
+    gDn.appendChild(svgEl('stop', { offset: '0%', 'stop-color': '#ffd479' }));
+    gDn.appendChild(svgEl('stop', { offset: '100%', 'stop-color': '#ff9a3d' }));
+    defs.appendChild(gDn);
+    svg.appendChild(defs);
+
+    svg.appendChild(svgEl('rect', { x: 0, y: y0, width: W, height: th, rx: 4.5, fill: 'rgba(255,255,255,.07)' }));
+    for (var i = 0; i < wins.length; i++) {
+      var x1 = clamp((wins[i].start - dayStart) / DAY_MS * W, 0, W);
+      var x2 = clamp((wins[i].end - dayStart) / DAY_MS * W, 0, W);
+      if (x2 - x1 < 2) continue;
+      svg.appendChild(svgEl('rect', {
+        x: x1.toFixed(1), y: y0, width: (x2 - x1).toFixed(1), height: th, rx: 2.5,
+        fill: wins[i].kind === 'up' ? 'url(#ftUp)' : 'url(#ftDown)'
+      }));
+    }
+    var nx = clamp((nowMs - dayStart) / DAY_MS * W, 0, W);
+    svg.appendChild(svgEl('rect', { x: 0, y: y0, width: nx.toFixed(1), height: th, rx: 4.5, fill: 'rgba(4,10,20,.46)' }));
+    svg.appendChild(svgEl('line', {
+      x1: nx.toFixed(1), y1: 2, x2: nx.toFixed(1), y2: y0 + th + 3,
+      stroke: 'rgba(255,255,255,.85)', 'stroke-width': 1.1, 'stroke-dasharray': '2 2'
+    }));
+    svg.appendChild(svgEl('circle', { cx: nx.toFixed(1), cy: y0 + th / 2, r: 2.4, fill: '#fff' }));
+    [0, 6, 12, 18, 24].forEach(function (hh) {
+      var tx = hh / 24 * W;
+      var t = svgEl('text', {
+        x: clamp(tx, 4, W - 4).toFixed(1), y: H - 1,
+        'text-anchor': hh === 0 ? 'start' : (hh === 24 ? 'end' : 'middle'),
+        fill: '#63799a', 'font-size': '8', 'font-weight': '700',
+        'font-family': 'Pretendard, sans-serif'
+      });
+      t.textContent = String(hh);
+      svg.appendChild(t);
+    });
+  }
+
+  function renderFishing() {
+    var day = state.day;
+    if (!day || !day.extremes.length) return;
+    var wins = fishingWindows(day);
+    var nowMs = Date.now();
+    var dayStart = keyToDate(day.dateKey).getTime();
+    var cur = null;
+    for (var i = 0; i < wins.length; i++) {
+      if (nowMs >= wins[i].start && nowMs < wins[i].end) { cur = wins[i]; break; }
+    }
+    var peak = $('fishPeak');
+    if (peak) {
+      if (cur) {
+        peak.hidden = false;
+        peak.textContent = cur.kind === 'up' ? '지금 초들물 피크!' : '지금 초날물 피크!';
+        peak.className = 'badge fish-peak' + (cur.kind === 'down' ? ' down' : '');
+      } else {
+        peak.hidden = true;
+      }
+    }
+
+    var html = '';
+    for (var k = 0; k < wins.length; k++) {
+      var w = wins[k];
+      var eta, rowCls = '';
+      if (nowMs >= w.start && nowMs < w.end) { eta = '지금 피크!'; rowCls = ' is-now'; }
+      else if (w.start > nowMs) { eta = fmtDur(w.start - nowMs) + ' 뒤'; }
+      else { eta = '지남'; rowCls = ' is-past'; }
+      html += '<div class="fish-row' + rowCls + '">' +
+        '<span class="fw-dot ' + w.kind + '"></span>' +
+        '<span class="fw-name">' + (w.kind === 'up' ? '초들물' : '초날물') + '</span>' +
+        '<span class="fw-time">' + fmtHM(w.start) + '–' + fmtHM(w.end) + '</span>' +
+        '<span class="fw-eta">' + eta + '</span>' +
+        '</div>';
+    }
+    var list = $('fishList');
+    if (list) list.innerHTML = html || '<div class="loading-row">오늘은 낚시 시간대가 없어요</div>';
+
+    drawFishTimeline(wins, dayStart, nowMs);
+    loadMarine(state.code, false);
+  }
+
+  function loadMarine(code, force) {
+    var s = STATION_MAP[code];
+    if (!s) return;
+    var now = Date.now();
+    if (!force && wxCache.code === code && wxCache.data && (now - wxCache.t) < WX_TTL) return;
+    if (!force && wxCache.code === code && wxCache.loading) return;
+    wxCache.data = wxCache.code === code ? wxCache.data : null;
+    wxCache.code = code;
+    wxCache.loading = true;
+    wxCache.failed = false;
+    renderWeather();
+    var base = '?latitude=' + s.lat + '&longitude=' + s.lon + '&timezone=Asia%2FSeoul';
+    var p1 = httpJSON('https://api.open-meteo.com/v1/forecast' + base +
+      '&current=temperature_2m,wind_speed_10m,wind_direction_10m,weather_code&wind_speed_unit=ms', 9000);
+    var p2 = httpJSON('https://marine-api.open-meteo.com/v1/marine' + base + '&current=wave_height', 9000);
+    Promise.all([
+      p1.catch(function () { return null; }),
+      p2.catch(function () { return null; })
+    ]).then(function (res) {
+      if (wxCache.code !== code) return;
+      var f = res[0], m = res[1];
+      var c = (f && f.current) ? f.current : null;
+      var wave = (m && m.current && typeof m.current.wave_height === 'number') ? m.current.wave_height : null;
+      var temp = (c && typeof c.temperature_2m === 'number') ? c.temperature_2m : null;
+      var wind = (c && typeof c.wind_speed_10m === 'number') ? c.wind_speed_10m : null;
+      var dir = (c && typeof c.wind_direction_10m === 'number') ? c.wind_direction_10m : null;
+      var sky = (c && typeof c.weather_code === 'number') ? c.weather_code : null;
+      wxCache.loading = false;
+      wxCache.t = Date.now();
+      wxCache.data = { temp: temp, wind: wind, dir: dir, sky: sky, wave: wave };
+      wxCache.failed = (temp === null && wind === null && wave === null);
+      renderWeather();
+    });
+  }
+
+  function waveWord(m) {
+    if (m < 0.3) return '잔잔해요';
+    if (m < 0.8) return '보통';
+    if (m < 1.5) return '조금 높음';
+    return '높음 · 주의';
+  }
+
+  function renderWeather() {
+    var d = wxCache.data;
+    var s = STATION_MAP[wxCache.code];
+    var meta = $('wxMeta');
+    if (meta) meta.textContent = (s ? s.name + ' · ' : '') + (wxCache.loading ? '불러오는 중' : '실시간');
+    var tEl = $('wxTemp'), skyEl = $('wxSky'), wEl = $('wxWind'), dEl = $('wxWindDir');
+    var vEl = $('wxWave'), nEl = $('wxWaveNote'), arrow = $('wxArrow');
+    var busy = wxCache.loading ? '불러오는 중' : '정보 없음';
+    if (!d) {
+      if (tEl) tEl.textContent = '—';
+      if (skyEl) skyEl.textContent = busy;
+      if (wEl) wEl.textContent = '—';
+      if (dEl) dEl.textContent = busy;
+      if (vEl) vEl.textContent = '—';
+      if (nEl) nEl.textContent = busy;
+      if (arrow) arrow.style.opacity = '0.25';
+      return;
+    }
+    if (tEl) tEl.textContent = d.temp === null ? '—' : round1(d.temp) + '°C';
+    if (skyEl) skyEl.textContent = d.sky === null ? (d.temp === null ? '정보 없음' : '') : (WMO_SKY[d.sky] || '—');
+    if (wEl) wEl.textContent = d.wind === null ? '—' : round1(d.wind) + ' m/s';
+    if (dEl) dEl.textContent = d.dir === null ? '—' : WIND_NAMES[Math.round(d.dir / 45) % 8] + '풍';
+    if (arrow) {
+      if (d.dir === null) { arrow.style.opacity = '0.25'; arrow.style.transform = ''; }
+      else {
+        arrow.style.opacity = '1';
+        arrow.style.transform = 'rotate(' + Math.round((d.dir + 180) % 360) + 'deg)';
+      }
+    }
+    if (vEl) vEl.textContent = d.wave === null ? '—' : d.wave.toFixed(1) + ' m';
+    if (nEl) nEl.textContent = d.wave === null ? '바다 예보 없음' : waveWord(d.wave);
   }
 
   /* ─────────────────────────── 조석 곡선 차트 ─────────────────────────── */
@@ -1947,6 +2563,7 @@
   var loadSeq = 0;
   function reloadDay(force) {
     var seq = ++loadSeq;
+    if (force) loadMarine(state.code, true);
     var dk = dateKey(new Date());
     state.ar.dateKey = state.ar.dateKey && state.ar.dateKey !== dk ? state.ar.dateKey : dk;
     if (!state.day) {
@@ -2045,6 +2662,26 @@
     });
   }
 
+  /* ══════════════════════════ 탑뷰·낚시 조작 ══════════════════════════ */
+  function bindTideExtras() {
+    var slider = $('beachSlider');
+    if (slider) {
+      slider.addEventListener('input', function (ev) {
+        state.beach.touched = true;
+        state.beach.minutes = parseInt(ev.target.value, 10) || 0;
+        renderBeach();
+      });
+    }
+    var nowBtn = $('beachNow');
+    if (nowBtn) {
+      nowBtn.addEventListener('click', function () {
+        state.beach.touched = false;
+        state.beach.minutes = null;
+        renderBeach();
+      });
+    }
+  }
+
   /* ══════════════════════════ 초기화 ══════════════════════════ */
   function bindGlobal() {
     var tabs = document.querySelectorAll('.tab');
@@ -2129,6 +2766,7 @@
     bindARDrag();
     bindARControls();
     bindConnSettings();
+    bindTideExtras();
 
     window.addEventListener('resize', function () {
       if (state.day) renderTide();
@@ -2200,6 +2838,7 @@
   function init() {
     renderStationHeader();
     renderFavs();
+    buildBeach();
     syncScrubUI();
     bindGlobal();
     reloadDay(false);
