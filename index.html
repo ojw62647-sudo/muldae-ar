@@ -52,6 +52,12 @@
         </div>
       </div>
 
+      <button class="gloss-strip" id="btnGloss" type="button" aria-label="물때·낚시 용어 설명 보기">
+        <span class="gs-ico" aria-hidden="true">📖</span>
+        <span class="gs-txt"><b>물때·낚시 용어, 눌러서 보기</b><small>만조 · 간조 · 사리 · 초날물 …</small></span>
+        <span class="gs-arrow" aria-hidden="true">›</span>
+      </button>
+
       <div class="card kids" id="kidsCard">
         <div class="kids-row">
           <span class="kids-emoji" id="kidsEmoji" aria-hidden="true">🦀</span>
@@ -72,11 +78,12 @@
         <div class="beach-stage">
           <svg id="beachSvg" viewBox="0 0 340 250" role="img" aria-label="해수욕장을 위에서 내려다본 그림. 시간에 따라 물이 모래사장 어디까지 오는지 보여줍니다."></svg>
         </div>
-        <p class="beach-cap">점선은 <b>만조 때 물이 오는 선</b>이에요 · 아래로 갈수록 바다</p>
+        <p class="beach-cap">점선은 <b><button class="term" type="button" data-term="만조" aria-label="만조 뜻 보기">만조</button> 때 물이 오는 선</b>이에요 · 아래로 갈수록 바다</p>
+        <p class="beach-disc"><span class="bd-ico" aria-hidden="true">ⓘ</span>해수욕장마다 백사장 길이·경사가 달라 실제 물 들어오는 위치와 다를 수 있으니 참고용으로 확인하세요.</p>
         <div class="beach-read">
           <div class="br-item"><span class="br-k">시각</span><b id="beachTime">--:--</b></div>
           <div class="br-item"><span class="br-k">수위</span><b id="beachCm">—</b><i>cm</i></div>
-          <div class="br-item"><span class="br-k">물참</span><b id="beachPct">—</b><i>%</i></div>
+          <div class="br-item"><button class="br-k term" type="button" data-term="물참" aria-label="물참 뜻 보기">물참</button><b id="beachPct">—</b><i>%</i></div>
           <button class="beach-now" id="beachNow" type="button">지금</button>
         </div>
         <p class="beach-sum" id="beachSum">—</p>
@@ -110,7 +117,7 @@
             <span class="wx-s" id="wxWaveNote">—</span>
           </div>
         </div>
-        <p class="fish-note">초들물 = 간조 직후 2시간 · 초날물 = 만조 직후 2시간. 물이 돌기 시작할 때가 낚시 적기예요. 날씨·파고는 Open-Meteo 실시간 값입니다.</p>
+        <p class="fish-note"><button class="term" type="button" data-term="초들물" aria-label="초들물 뜻 보기">초들물</button> = <button class="term" type="button" data-term="간조" aria-label="간조 뜻 보기">간조</button> 직후 2시간 · <button class="term" type="button" data-term="초날물" aria-label="초날물 뜻 보기">초날물</button> = <button class="term" type="button" data-term="만조" aria-label="만조 뜻 보기">만조</button> 직후 2시간. 물이 돌기 시작할 때가 낚시 적기예요. 날씨·파고는 Open-Meteo 실시간 값입니다.</p>
       </div>
 
       <div class="card">
@@ -134,7 +141,7 @@
       <div class="event-list" id="eventList"><div class="loading-row">불러오는 중…</div></div>
 
       <div class="stat-row">
-        <div class="card stat"><span class="stat-k">오늘 조차</span><b id="rangeVal">—</b><span class="stat-u">cm</span></div>
+        <div class="card stat"><span class="stat-k">오늘 <button class="term" type="button" data-term="조차" aria-label="조차 뜻 보기">조차</button></span><b id="rangeVal">—</b><span class="stat-u">cm</span></div>
         <div class="card stat"><span class="stat-k">음력</span><b id="lunarVal">—</b><span class="stat-u" id="lunarKind"></span></div>
       </div>
 
@@ -179,8 +186,8 @@
             <input class="scrub" id="scrub" type="range" min="0" max="1435" step="5" value="0" aria-label="시각 미리보기">
             <div class="scrub-ticks" aria-hidden="true"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>
             <div class="hour-legend" id="hourLegend">
-              <span><i class="hl up"></i>밀물 시간</span>
-              <span><i class="hl down"></i>썰물 시간</span>
+              <span><i class="hl up"></i><button class="term" type="button" data-term="밀물" aria-label="밀물 뜻 보기">밀물</button> 시간</span>
+              <span><i class="hl down"></i><button class="term" type="button" data-term="썰물" aria-label="썰물 뜻 보기">썰물</button> 시간</span>
               <span><i class="hl past"></i>지난 시간</span>
             </div>
             <div class="quick-row">
@@ -241,7 +248,7 @@
         </div>
         <div class="cal-dow" aria-hidden="true"><span class="sun">일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span class="sat">토</span></div>
         <div class="cal-grid" id="calGrid"></div>
-        <div class="cal-legend"><span><i class="cd cd-sari"></i>사리</span><span><i class="cd cd-mul"></i>보통</span><span><i class="cd cd-jogeum"></i>조금</span></div>
+        <div class="cal-legend"><span><i class="cd cd-sari"></i><button class="term" type="button" data-term="사리" aria-label="사리 뜻 보기">사리</button></span><span><i class="cd cd-mul"></i><button class="term" type="button" data-term="보통" aria-label="보통 물때 뜻 보기">보통</button></span><span><i class="cd cd-jogeum"></i><button class="term" type="button" data-term="조금" aria-label="조금 물때 뜻 보기">조금</button></span><button class="gloss-mini" id="btnGlossCal" type="button">📖 용어 보기</button></div>
       </div>
 
       <div class="card day-card">
@@ -282,7 +289,7 @@
         <p class="set-note">앱은 같은 주소의 <code>/api/tide</code> 중계 서버를 먼저 쓰고, 그 서버가 없을 때만 여기 넣은 API 키로 직접 받아옵니다. 키는 이 기기에만 저장되고 중계 서버로 보내지 않아요.</p>
       </div>
 
-      <p class="foot-note">국립해양조사원 조석예보 기준 · 조차는 그날 만조와 간조의 높이 차이예요.</p>
+      <p class="foot-note">국립해양조사원 조석예보 기준 · <button class="term" type="button" data-term="조차" aria-label="조차 뜻 보기">조차</button>는 그날 <button class="term" type="button" data-term="만조" aria-label="만조 뜻 보기">만조</button>와 <button class="term" type="button" data-term="간조" aria-label="간조 뜻 보기">간조</button>의 높이 차이예요.</p>
     </div>
   </section>
 
@@ -324,6 +331,27 @@
     </button>
     <div class="nearest-box" id="nearestBox" hidden></div>
     <div class="station-list" id="stationList"></div>
+  </div>
+</div>
+
+<!-- ══════════════ 용어 설명 시트 ══════════════ -->
+<div class="sheet" id="sheetGloss" hidden>
+  <div class="sheet-backdrop" data-gloss-close="1"></div>
+  <div class="sheet-panel gloss-panel" role="dialog" aria-modal="true" aria-labelledby="glossTitle">
+    <div class="sheet-grab" data-gloss-close="1"></div>
+    <div class="sheet-head">
+      <h2 id="glossTitle">만조</h2>
+      <button class="sheet-close" data-gloss-close="1" type="button" aria-label="닫기">✕</button>
+    </div>
+    <div class="gloss-body">
+      <span class="gloss-cat" id="glossCat">물때</span>
+      <p class="gloss-desc" id="glossDesc"></p>
+      <div class="gloss-tip" id="glossTip"></div>
+    </div>
+    <div class="gloss-more">
+      <span class="gloss-more-k" id="glossMoreK">다른 용어 보기</span>
+      <div class="gloss-pills" id="glossPills"></div>
+    </div>
   </div>
 </div>
 

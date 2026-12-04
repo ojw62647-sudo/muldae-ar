@@ -136,6 +136,44 @@ input { font-family: inherit; }
 .ico { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: 0 0 auto; }
 .ico.sm { width: 16px; height: 16px; stroke-width: 1.9; }
 
+/* 용어 버튼 기본형 — 점선 밑줄 + 작은 ? · 글자 크기는 감싼 요소(.br-k·.fw-name 등)를 따릅니다 */
+.term {
+  display: inline-flex;
+  align-items: center;
+  margin: 0 2px 0 0;
+  padding: 0 1px;
+  border: 0;
+  border-bottom: 1px dashed rgba(53, 224, 214, .5);
+  background: none;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  letter-spacing: inherit;
+  line-height: inherit;
+  color: inherit;
+  text-align: inherit;
+  cursor: pointer;
+  vertical-align: baseline;
+  border-radius: 2px;
+}
+.term::after {
+  content: "?";
+  margin-left: 2px;
+  font-size: .52em;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--cyan);
+  opacity: .7;
+  transform: translateY(-.34em);
+}
+.term:active { border-bottom-color: var(--cyan); color: #fff; }
+.term:focus-visible { outline: 2px solid rgba(53,224,214,.6); outline-offset: 1px; }
+/* 요소별 글자 크기는 .term 뒤에 나오므로 그대로 우선합니다 */
+.br-k.term { margin-right: 1px; }
+/* 배지·알약 안에서는 점선 밑줄만 — 좁은 곳에 ? 까지 붙으면 지저분해집니다 */
+.pill .term, .badge .term { border-bottom-width: 1px; }
+.pill .term::after, .badge .term::after { content: none; margin: 0; }
+
 .link-btn {
   background: none; border: 0; padding: 4px 2px;
   color: var(--sky); font-weight: 700; font-size: 13.5px;
@@ -389,6 +427,24 @@ input { font-family: inherit; }
 .beach-stage svg { display: block; width: 100%; height: auto; }
 .beach-cap { margin-top: 8px; font-size: 10.5px; color: var(--muted-2); font-weight: 600; }
 .beach-cap b { color: var(--muted); font-weight: 800; }
+/* 탑뷰 그림 바로 아래 참고 문구 — 길어져도 2~3줄로 자연스럽게 감싸이도록 */
+.beach-disc {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  margin-top: 8px;
+  padding: 7px 9px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, .035);
+  border: 1px solid rgba(255, 255, 255, .06);
+  font-size: 10.5px;
+  line-height: 1.55;
+  font-weight: 600;
+  color: var(--muted);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.beach-disc .bd-ico { flex: 0 0 auto; color: var(--muted-2); font-size: 10.5px; line-height: 1.55; }
 
 .beach-read { display: flex; align-items: flex-end; gap: 13px; margin-top: 10px; }
 .br-item { display: flex; align-items: baseline; gap: 3px; min-width: 0; }
@@ -931,6 +987,87 @@ input { font-family: inherit; }
 }
 .toast.is-show { opacity: 1; transform: translateX(-50%) translateY(0); }
 .toast[hidden] { display: none; }
+
+/* ── 용어 설명(글로서리) ───────────────────────────────
+   문장 속 용어는 점선 밑줄 + 작은 ? 로 표시하고, 누르면 아래 시트가 올라옵니다.
+   (기본형은 위쪽에 두어 .br-k·.fw-name 같은 요소별 글자 크기가 이걸 덮어쓸 수 있게 합니다) */
+
+.gloss-strip {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  margin-top: 10px;
+  padding: 11px 13px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(53, 224, 214, .24);
+  background: linear-gradient(120deg, rgba(53, 224, 214, .11), rgba(47, 107, 255, .06));
+  text-align: left;
+  transition: transform .15s ease, background .15s ease;
+}
+.gloss-strip:active { transform: scale(.99); background: rgba(53, 224, 214, .16); }
+.gs-ico { font-size: 17px; line-height: 1; flex: 0 0 auto; }
+.gs-txt { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.gs-txt b { font-size: 12.5px; font-weight: 800; letter-spacing: -.01em; }
+.gs-txt small {
+  font-size: 10.5px; font-weight: 600; color: var(--muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.gs-arrow { margin-left: auto; flex: 0 0 auto; color: var(--muted); font-size: 16px; line-height: 1; }
+
+.gloss-mini {
+  border: 0; background: none; padding: 1px 0;
+  font-size: 10.5px; font-weight: 800; color: var(--cyan);
+}
+.gloss-mini:active { opacity: .7; }
+
+.gloss-panel { max-height: 84dvh; }
+.gloss-body { overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 2px 2px 0; }
+.gloss-cat {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 10.5px; font-weight: 800; letter-spacing: .04em;
+  background: rgba(53, 224, 214, .14);
+  color: #6ff6e6;
+  border: 1px solid rgba(53, 224, 214, .28);
+}
+.gloss-cat[hidden] { display: none; }
+.gloss-cat[data-cat="낚시"] { background: rgba(255,194,71,.14); color: #ffd479; border-color: rgba(255,194,71,.3); }
+.gloss-cat[data-cat="안전"] { background: rgba(255,138,92,.16); color: #ffbda4; border-color: rgba(255,138,92,.34); }
+.gloss-desc { margin-top: 9px; font-size: 14.5px; line-height: 1.65; font-weight: 600; color: #e6f0ff; }
+.gloss-tip {
+  margin-top: 11px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, .05);
+  font-size: 12.5px; line-height: 1.6; font-weight: 600; color: #cfe0f5;
+}
+.gloss-tip[hidden] { display: none; }
+.gloss-tip b {
+  display: block;
+  margin-bottom: 3px;
+  font-size: 10.5px; font-weight: 800; letter-spacing: .05em; color: var(--cyan);
+}
+.gloss-more { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.gloss-more-k { font-size: 10.5px; font-weight: 800; letter-spacing: .05em; color: var(--muted-2); }
+.gloss-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.gloss-pill {
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line-2);
+  background: rgba(255, 255, 255, .05);
+  font-size: 12px; font-weight: 700; color: #cfe0f5;
+  white-space: nowrap;
+}
+.gloss-pill:active { background: rgba(255,255,255,.12); }
+.gloss-pill.is-on {
+  background: rgba(53, 224, 214, .18);
+  border-color: rgba(53, 224, 214, .5);
+  color: #eafffd;
+}
 
 @keyframes fadeIn { from { opacity: 0 } to { opacity: 1 } }
 @keyframes slideUp { from { transform: translateY(24px); opacity: .6 } to { transform: none; opacity: 1 } }

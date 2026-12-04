@@ -60,6 +60,76 @@
   function dayName(d) { return ['일', '월', '화', '수', '목', '금', '토'][d.getDay()]; }
   function fmtMD(d) { return (d.getMonth() + 1) + '월 ' + d.getDate() + '일'; }
 
+  /* ══════════════════════════ 용어 설명(글로서리) ══════════════════════════
+   * 낚시·갯벌을 처음 찾는 사람이 모르는 말(초날물, 사리, 물참 등)을
+   * 화면 어디서든 눌러서 바로 읽을 수 있게 합니다. 여기 문구만 고치면 전체에 반영됩니다. */
+  var GLOSSARY = {
+    '만조': {
+      cat: '물때',
+      desc: '바닷물이 하루 중 가장 높이 차오른 때예요. 하루에 두 번, 보통 12시간 간격으로 찾아와요.',
+      tip: '만조 1시간 전부터는 물가에 서 있기 위험해요. 촬영은 물가에서 충분히 물러선 자리에서 하세요.'
+    },
+    '간조': {
+      cat: '물때',
+      desc: '바닷물이 하루 중 가장 많이 빠진 때예요. 갯벌과 모래사장이 가장 넓게 드러나요.',
+      tip: '갯벌 촬영이나 아이 모래놀이는 간조 무렵이 가장 좋아요. 대신 물이 다시 들어오는 시각을 꼭 확인하세요.'
+    },
+    '밀물': {
+      cat: '물때',
+      desc: '물이 점점 들어오는 흐름이에요. 간조에서 만조까지 약 6시간 동안 이어져요.',
+      tip: '밀물 때는 발밑 물길이 금방 깊어져요. 갯벌에 들어가 있을 땐 30분마다 물가를 확인하세요.'
+    },
+    '썰물': {
+      cat: '물때',
+      desc: '물이 점점 빠지는 흐름이에요. 드러나는 모래사장이 점점 넓어져요.',
+      tip: '썰물 초반엔 아직 물이 높아요. 넓은 백사장을 보고 싶다면 간조 1~2시간 전에 가는 게 좋아요.'
+    },
+    '초들물': {
+      cat: '낚시',
+      desc: '간조 직후 물이 막 들어오기 시작하는 약 2시간이에요. 물이 돌기 시작하는 이때가 낚시 황금 타이밍이에요.',
+      tip: '물이 차오르기 시작하면 물고기가 먹이를 따라 들어와요. 루어·생미끼 모두 노려볼 만해요.'
+    },
+    '초날물': {
+      cat: '낚시',
+      desc: '만조 직후 물이 막 빠지기 시작하는 약 2시간이에요. 이때도 낚시 적기로 꼽혀요.',
+      tip: '물이 빠지며 먹이가 쓸려 나가요. 갯벌 쪽으로 흐르는 물길 끝자락을 노려보세요.'
+    },
+    '사리': {
+      cat: '안전',
+      desc: '보름(음력 15일)과 그믐(음력 말일) 무렵, 물이 가장 많이 들고 가장 많이 빠지는 시기예요. 조차가 한 달 중 가장 커요.',
+      tip: '물이 빨리 들어와요. 갯벌·물가 촬영은 물때 시각을 10분 단위로 보고, 아이 손은 꼭 잡아 주세요.'
+    },
+    '조금': {
+      cat: '물때',
+      desc: '상현·하현(음력 7~8일·22~23일) 무렵, 물이 가장 적게 들고 빠지는 시기예요.',
+      tip: '물살이 잔잔해 배·수중 촬영에 편해요. 대신 백사장이 넓게 드러나지 않아요.'
+    },
+    '보통': {
+      cat: '물때',
+      desc: '사리와 조금 사이의 평범한 물때예요. 조차가 중간 정도예요.',
+      tip: '무난한 날이에요. 촬영 계획은 조차보다 만조·간조 시각을 기준으로 잡으세요.'
+    },
+    '조차': {
+      cat: '물때',
+      desc: '그날 만조와 간조의 높이 차이예요. 클수록 백사장이 넓게 드러났다가 크게 잠겨요.',
+      tip: '조차 300cm 이상이면 사리급이에요. 갯벌이 넓게 드러나지만 물이 들어오는 속도도 빨라요.'
+    },
+    '물참': {
+      cat: '물때',
+      desc: '그날 최저~최고 수위 중 지금 물이 몇 % 차 있는지를 나타내요. 0%가 간조, 100%가 만조예요.',
+      tip: '물참 70%만 넘어도 물가가 꽤 가까워요. 촬영 장비는 물참 50% 이하일 때 세팅하세요.'
+    }
+  };
+  var GLOSSARY_ORDER = ['만조', '간조', '밀물', '썰물', '초들물', '초날물', '사리', '조금', '보통', '조차', '물참'];
+
+  /* 용어를 누를 수 있는 버튼 HTML로 — 선택 표시(점선 밑줄 + 작은 ?)는 CSS(.term)가 담당 */
+  function term(key, label, cls) {
+    if (!GLOSSARY[key]) return label || key;
+    var txt = label || key;
+    return '<button class="term' + (cls ? ' ' + cls : '') + '" type="button" data-term="' + key +
+      '" aria-label="' + txt + ' 뜻 보기">' + txt + '</button>';
+  }
+
   function storeGet(key, def) {
     try {
       var raw = localStorage.getItem(key);
@@ -518,8 +588,8 @@
     var minH = Math.min.apply(null, day.extremes.map(function (e) { return e.h; }));
     var range = maxH - minH;
     $('rangeVal').textContent = Math.round(range);
-    $('rangeLow').textContent = '간조 ' + Math.round(minH) + 'cm';
-    $('rangeHigh').textContent = '만조 ' + Math.round(maxH) + 'cm';
+    $('rangeLow').innerHTML = term('간조') + ' ' + Math.round(minH) + 'cm';
+    $('rangeHigh').innerHTML = term('만조') + ' ' + Math.round(maxH) + 'cm';
 
     var level = model.heightAt(nowMs);
     $('curLevel').textContent = level === null ? '—' : Math.round(level);
@@ -534,7 +604,7 @@
     if (next) {
       var label = next.kind === 'high' ? '만조' : '간조';
       var arrow = next.kind === 'high' ? '▲' : '▼';
-      $('nextEvent').innerHTML = '다음 ' + label + '까지 <em>' + fmtDur(next.t - nowMs) + '</em>' +
+      $('nextEvent').innerHTML = '다음 ' + term(label) + '까지 <em>' + fmtDur(next.t - nowMs) + '</em>' +
         '<span class="sep">·</span>' + fmtHM(next.t) + ' ' + Math.round(next.h) + 'cm ' + arrow;
     } else {
       $('nextEvent').textContent = '이 날 남은 고·저조가 없어요 (다음 날 자료를 확인하세요)';
@@ -1128,7 +1198,7 @@
       else { eta = '지남'; rowCls = ' is-past'; }
       html += '<div class="fish-row' + rowCls + '">' +
         '<span class="fw-dot ' + w.kind + '"></span>' +
-        '<span class="fw-name">' + (w.kind === 'up' ? '초들물' : '초날물') + '</span>' +
+        term(w.kind === 'up' ? '초들물' : '초날물', null, 'fw-name') +
         '<span class="fw-time">' + fmtHM(w.start) + '–' + fmtHM(w.end) + '</span>' +
         '<span class="fw-eta">' + eta + '</span>' +
         '</div>';
@@ -2682,6 +2752,106 @@
     }
   }
 
+  /* ══════════════════════════ 용어 설명 시트 ══════════════════════════ */
+
+  var glossLastFocus = null;
+
+  function renderGlossPills(active) {
+    var box = $('glossPills');
+    if (!box) return;
+    var html = '';
+    for (var i = 0; i < GLOSSARY_ORDER.length; i++) {
+      var k = GLOSSARY_ORDER[i];
+      html += '<button class="gloss-pill' + (k === active ? ' is-on' : '') + '" type="button" data-term="' + k + '"' +
+        (k === active ? ' aria-current="true"' : '') + '>' + k + '</button>';
+    }
+    box.innerHTML = html;
+  }
+
+  /* key 없이 열면 "용어 목록" 모드 — 한 용어를 고르면 바로 같은 시트 안에서 바뀝니다. */
+  function openGlossary(key) {
+    var sheet = $('sheetGloss');
+    if (!sheet) return;
+    var g = (key && GLOSSARY[key]) ? GLOSSARY[key] : null;
+    var wasOpen = !sheet.hidden;
+    var inSheet = wasOpen && sheet.contains(document.activeElement);
+    if (!wasOpen) glossLastFocus = document.activeElement;
+
+    if (g) {
+      $('glossTitle').textContent = key;
+      $('glossMoreK').textContent = '다른 용어 보기';
+      var cat = $('glossCat');
+      cat.hidden = false;
+      cat.textContent = g.cat;
+      cat.setAttribute('data-cat', g.cat);
+      $('glossDesc').textContent = g.desc;
+      $('glossTip').hidden = false;
+      $('glossTip').innerHTML = '<b>현장 팁</b>' + g.tip;
+    } else {
+      $('glossTitle').textContent = '물때·낚시 용어';
+      var cat2 = $('glossCat');
+      cat2.hidden = true;
+      cat2.removeAttribute('data-cat');
+      $('glossDesc').textContent = '모르는 용어를 눌러 보세요. 뜻과 함께 현장에서 써먹을 팁도 알려드려요.';
+      $('glossMoreK').textContent = '용어를 눌러 보세요';
+      $('glossTip').hidden = true;
+    }
+
+    var body = sheet.querySelector('.gloss-body');
+    if (body) body.scrollTop = 0;
+    renderGlossPills(g ? key : '');
+    sheet.hidden = false;
+
+    if (inSheet) {
+      var on = sheet.querySelector('.gloss-pill.is-on');
+      if (on) { try { on.focus(); } catch (e) {} }
+    } else {
+      var closeBtn = sheet.querySelector('.sheet-close');
+      if (closeBtn) setTimeout(function () { try { closeBtn.focus(); } catch (e) {} }, 80);
+    }
+  }
+
+  function closeGlossary() {
+    var sheet = $('sheetGloss');
+    if (!sheet || sheet.hidden) return;
+    sheet.hidden = true;
+    var back = glossLastFocus;
+    glossLastFocus = null;
+    if (back && back.focus && document.contains(back)) { try { back.focus(); } catch (e) {} }
+  }
+
+  function bindGlossary() {
+    /* 용어 버튼은 카드·뱃지·문장 어디에 생겨도 눌릴 수 있게 문서 단계에서 받습니다.
+       캡처 단계에서 막아 두어 안쪽 버튼(예: 날짜 칸·만조 점프)이 같이 동작하지 않게 했습니다. */
+    document.addEventListener('click', function (ev) {
+      var el = ev.target;
+      var t = (el && el.closest) ? el.closest('[data-term]') : null;
+      if (!t) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      openGlossary(t.getAttribute('data-term'));
+    }, true);
+
+    var closers = document.querySelectorAll('[data-gloss-close]');
+    for (var i = 0; i < closers.length; i++) closers[i].addEventListener('click', closeGlossary);
+
+    document.addEventListener('keydown', function (ev) {
+      var sheet = $('sheetGloss');
+      if (!sheet || sheet.hidden) return;
+      if (ev.key === 'Escape') { closeGlossary(); return; }
+      if (ev.key !== 'Tab') return;
+      /* 시트 안에서만 초점이 돌도록(스크린리더·키보드 사용 배려) */
+      var items = sheet.querySelectorAll('button');
+      if (!items.length) return;
+      var first = items[0], last = items[items.length - 1];
+      if (ev.shiftKey && document.activeElement === first) { ev.preventDefault(); last.focus(); }
+      else if (!ev.shiftKey && document.activeElement === last) { ev.preventDefault(); first.focus(); }
+    });
+
+    if ($('btnGloss')) $('btnGloss').addEventListener('click', function () { openGlossary(null); });
+    if ($('btnGlossCal')) $('btnGlossCal').addEventListener('click', function () { openGlossary(null); });
+  }
+
   /* ══════════════════════════ 초기화 ══════════════════════════ */
   function bindGlobal() {
     var tabs = document.querySelectorAll('.tab');
@@ -2767,6 +2937,7 @@
     bindARControls();
     bindConnSettings();
     bindTideExtras();
+    bindGlossary();
 
     window.addEventListener('resize', function () {
       if (state.day) renderTide();
