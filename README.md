@@ -99,6 +99,7 @@ sw.js               서비스 워커(앱 껍데기 캐시, 조석 API는 항상 
 icon.svg / icon-*.png
 tools/verify_stations.py   관측소 코드 일괄 검증(키는 환경변수)
 tools/smoke_section_order.py  섹션 순서 편집 검증(편집 모드·▲▼·끌기·길게 누르기·저장·기본 순서)
+tools/verify_live_section_order.py  배포본에서 섹션 순서 편집 확인
 tools/gen_icons.py         아이콘 PNG 생성
 screens/                   실제 화면 캡처
 ```
