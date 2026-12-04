@@ -413,6 +413,9 @@
       gyro: false,
       camOn: false,
       camStream: null,
+      camStarting: false,   /* getUserMedia 진행 중 */
+      camPref: 'auto',      /* 'auto': AR 탭에 들어오면 자동 켬(기본) · 'off': 사용자가 직접 시뮬레이션 선택 */
+      camAutoBlocked: false,/* 자동 시도가 실패해 이번 세션에서는 자동 재시도를 멈춤 */
       align: false,
       dragY: 0,
       dragStartOffset: 0,
@@ -447,6 +450,11 @@
       }
       ensureAR();
       requestAnimationFrame(function () { resizeAR(); });
+      /* 기본은 카메라 켜짐 — 사용자가 직접 '시뮬레이션'으로 꺼 두었을 때만 건너뛴다 */
+      maybeAutoStartCamera();
+    } else {
+      /* 지역 물때·달력으로 나가면 카메라 스트림을 정리해 배터리를 아낀다 */
+      pauseCamera();
     }
     if (tab === 'cal') renderCalendar();
   }
@@ -1360,44 +1368,100 @@
     });
   }
 
-  /* ── 카메라 ── */
-  function startCamera() {
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      toast('이 브라우저에서는 카메라를 쓸 수 없어요. 시뮬레이션으로 보여드릴게요.');
-      return;
-    }
-    var constraints = { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false };
-    navigator.mediaDevices.getUserMedia(constraints).then(function (stream) {
-      state.ar.camStream = stream;
-      var v = $('arVideo');
-      v.srcObject = stream;
-      var p = v.play();
-      if (p && p.catch) p.catch(function () {});
-      v.classList.add('is-live');
-      state.ar.camOn = true;
-      $('arSim').classList.add('is-hidden');
-      $('arModeChip').textContent = '카메라 AR';
-      $('arModeChip').style.color = '#7df7c4';
-      $('btnCamToggle').textContent = '카메라 끄기';
-      updateARModeChip();
-    }).catch(function (err) {
-      var msg = err && err.name === 'NotAllowedError' ? '카메라 권한이 거부되어 시뮬레이션으로 보여드려요'
-        : '카메라를 열 수 없어 시뮬레이션으로 보여드려요';
-      toast(msg);
-      stopCamera(true);
-    });
-  }
-  function stopCamera(silent) {
+  /* ── 카메라 ──
+   * 기본값은 'AR 수위 탭에 들어오면 카메라 켜짐'.
+   *   · 탭을 나가면 스트림만 잠시 끄고, 다시 들어오면 자동으로 켠다
+   *   · 사용자가 직접 '카메라 끄기'를 누르면 그 세션에서는 시뮬레이션 유지(camPref='off')
+   *   · 카메라가 없거나 권한이 거부되면 조용히 시뮬레이션으로 넘어가고,
+   *     버튼을 눌러 다시 시도할 수 있다 */
+  function releaseCameraStream() {
     if (state.ar.camStream) {
       try { state.ar.camStream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
     }
     state.ar.camStream = null;
     state.ar.camOn = false;
+    state.ar.camStarting = false;
     var v = $('arVideo');
     if (v) { v.srcObject = null; v.classList.remove('is-live'); }
-    $('arSim').classList.remove('is-hidden');
-    $('btnCamToggle').textContent = '카메라 켜기';
+    var sim = $('arSim');
+    if (sim) sim.classList.remove('is-hidden');
+    syncCamButton();
+  }
+
+  function syncCamButton() {
+    var b = $('btnCamToggle');
+    if (b) b.textContent = state.ar.camOn ? '카메라 끄기' : '카메라 켜기';
     updateARModeChip();
+  }
+
+  function maybeAutoStartCamera() {
+    var ar = state.ar;
+    if (ar.camPref === 'off' || ar.camOn || ar.camStarting || ar.camAutoBlocked) {
+      syncCamButton();
+      return;
+    }
+    startCamera(true);
+  }
+
+  function startCamera(auto) {
+    if (state.ar.camOn || state.ar.camStarting) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      toast('이 브라우저에서는 카메라를 쓸 수 없어요. 시뮬레이션으로 보여드릴게요.');
+      state.ar.camAutoBlocked = true;
+      releaseCameraStream();
+      return;
+    }
+    var constraints = { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false };
+    state.ar.camStarting = true;
+    var req;
+    try { req = navigator.mediaDevices.getUserMedia(constraints); }
+    catch (e) { req = Promise.reject(e); }
+    req.then(function (stream) {
+      state.ar.camStarting = false;
+      /* 기다리는 사이 다른 탭으로 나갔다면 바로 정리 */
+      if (state.tab !== 'ar') {
+        try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+        releaseCameraStream();
+        return;
+      }
+      state.ar.camStream = stream;
+      state.ar.camOn = true;
+      state.ar.camAutoBlocked = false;
+      var v = $('arVideo');
+      v.srcObject = stream;
+      var p = v.play();
+      if (p && p.catch) p.catch(function () {});
+      v.classList.add('is-live');
+      $('arSim').classList.add('is-hidden');
+      syncCamButton();
+      /* 카메라가 도중에 끊기면(다른 앱이 점유 등) 시뮬레이션으로 돌아간다 */
+      try {
+        var vt = stream.getVideoTracks ? stream.getVideoTracks()[0] : null;
+        if (vt) vt.addEventListener('ended', function () {
+          if (state.ar.camStream === stream) releaseCameraStream();
+        });
+      } catch (e) {}
+    }).catch(function (err) {
+      state.ar.camStarting = false;
+      var msg = err && err.name === 'NotAllowedError' ? '카메라 권한이 거부되어 시뮬레이션으로 보여드려요'
+        : (err && err.name === 'NotReadableError' ? '카메라를 다른 앱이 쓰고 있어요 · 시뮬레이션으로 보여드려요'
+          : '카메라를 열 수 없어 시뮬레이션으로 보여드려요');
+      if (auto) state.ar.camAutoBlocked = true;   /* 같은 실패를 탭마다 반복하지 않는다 */
+      releaseCameraStream();
+      toast(msg);
+    });
+  }
+
+  /* 탭 이탈·백그라운드: 스트림만 정리하고 '사용자가 껐다'는 선택은 건드리지 않는다 */
+  function pauseCamera() {
+    if (!state.ar.camOn && !state.ar.camStarting) return;
+    releaseCameraStream();
+  }
+
+  /* 사용자가 직접 끄기 */
+  function stopCamera(silent) {
+    state.ar.camPref = 'off';
+    releaseCameraStream();
     if (!silent) toast('카메라를 껐어요 · 시뮬레이션 모드');
   }
   function updateARModeChip() {
@@ -1530,7 +1594,13 @@
     }
 
     $('btnCamToggle').addEventListener('click', function () {
-      if (state.ar.camOn) stopCamera(); else startCamera();
+      if (state.ar.camOn) {
+        stopCamera();                 /* 이 세션에서는 시뮬레이션 유지 */
+      } else {
+        state.ar.camPref = 'auto';    /* 직접 다시 켜면 다음 탭 진입도 자동 켜짐 */
+        state.ar.camAutoBlocked = false;
+        startCamera(false);
+      }
     });
 
     $('btnArHours').addEventListener('click', function () {
@@ -2069,9 +2139,13 @@
     });
 
     document.addEventListener('visibilitychange', function () {
-      if (!document.hidden) {
+      if (document.hidden) {
+        /* 화면이 가려지면 카메라를 놓아 준다(배터리·개인정보) */
+        pauseCamera();
+      } else {
         state.nowMs = Date.now();
         if (state.day) renderTide();
+        if (state.tab === 'ar') maybeAutoStartCamera();
       }
     });
 
