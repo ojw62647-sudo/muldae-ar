@@ -638,6 +638,7 @@
     if (b) b.hidden = !on;
     if (f) f.hidden = !on;
     if (!on) renderKids();
+    syncSecHidden();
   }
 
   function setTrendPill(kind, text) {
@@ -2732,6 +2733,335 @@
     });
   }
 
+  /* ══════════════════════════ 섹션 순서 편집 ══════════════════════════
+   * 지역 물때 탭의 카드 순서를 사용자가 바꿀 수 있게 합니다.
+   *   · 순서 편집 버튼(또는 카드 길게 누르기) → 카드마다 ≡(끌기)·▲·▼
+   *   · 바뀐 순서는 localStorage(tidear.sectionOrder.v1)에 저장, 다음에 열어도 유지
+   *   · 기본 순서와 같아지면 저장값을 지워 원래 화면으로 돌아갑니다. */
+
+  var K_SECORDER = 'tidear.sectionOrder.v1';
+  var HOLD_MS = 450;
+  var secBox = null;
+  var secDefault = [];
+  var secEditing = false;
+  var secHold = null;
+  var secDrag = null;
+  var secScrollDir = 0;
+  var secLoopOn = false;
+
+  function secList() {
+    if (!secBox) return [];
+    var out = [];
+    for (var i = 0; i < secBox.children.length; i++) {
+      var c = secBox.children[i];
+      if (c.classList && c.classList.contains('tide-sec')) out.push(c);
+    }
+    return out;
+  }
+
+  function secId(el) { return el.getAttribute('data-section-id'); }
+  function secName(el) { return el.getAttribute('data-section-name') || '섹션'; }
+
+  function secOrder() { return secList().map(secId); }
+
+  function buildSecTools() {
+    var list = secList();
+    for (var i = 0; i < list.length; i++) {
+      var el = list[i];
+      var first = el.firstElementChild;
+      if (first && first.classList && first.classList.contains('sec-tools')) continue;
+      var name = secName(el);
+      var icon = el.getAttribute('data-section-icon') || '';
+      var tools = document.createElement('div');
+      tools.className = 'sec-tools';
+      tools.innerHTML =
+        '<button class="sec-grip" type="button" aria-label="' + name + ' 끌어서 옮기기">' +
+          '<span aria-hidden="true">≡</span></button>' +
+        '<span class="sec-name">' + (icon ? '<i aria-hidden="true">' + icon + '</i>' : '') + name + '</span>' +
+        '<button class="sec-move" type="button" data-dir="-1" aria-label="' + name + ' 위로 이동">▲</button>' +
+        '<button class="sec-move" type="button" data-dir="1" aria-label="' + name + ' 아래로 이동">▼</button>';
+      el.insertBefore(tools, el.firstChild);
+    }
+  }
+
+  function applySecOrder(order) {
+    if (!secBox) return;
+    var map = {};
+    secList().forEach(function (el) { map[secId(el)] = el; });
+    var used = {};
+    (order || []).forEach(function (id) {
+      var el = map[id];
+      if (!el || used[id]) return;
+      used[id] = 1;
+      secBox.appendChild(el);
+    });
+    secDefault.forEach(function (id) {
+      if (used[id] || !map[id]) return;
+      used[id] = 1;
+      secBox.appendChild(map[id]);
+    });
+  }
+
+  function saveSecOrder() {
+    var order = secOrder();
+    if (order.join('|') === secDefault.join('|')) {
+      try { localStorage.removeItem(K_SECORDER); } catch (e) { /* 무시 */ }
+    } else {
+      storeSet(K_SECORDER, order);
+    }
+  }
+
+  function syncSecMoves() {
+    var list = secList();
+    for (var i = 0; i < list.length; i++) {
+      var up = list[i].querySelector('.sec-move[data-dir="-1"]');
+      var dn = list[i].querySelector('.sec-move[data-dir="1"]');
+      if (up) up.disabled = i === 0;
+      if (dn) dn.disabled = i === list.length - 1;
+    }
+  }
+
+  /* 조석 자료가 없을 때 숨긴 카드는 편집 목록에서도 빼 줍니다 */
+  function syncSecHidden() {
+    secList().forEach(function (el) {
+      var card = el.querySelector('.card');
+      el.hidden = !!(card && card.hidden);
+    });
+  }
+
+  function announceSec(el) {
+    var st = $('orderStatus');
+    if (!st) return;
+    var i = secList().indexOf(el);
+    st.textContent = secName(el) + ' ' + (i + 1) + '번째로 옮겼어요';
+  }
+
+  function pulseSec(el) {
+    el.classList.add('is-moved');
+    setTimeout(function () { el.classList.remove('is-moved'); }, 520);
+  }
+
+  function setSecEditing(on, quiet) {
+    if (!secBox || secEditing === !!on) return;
+    secEditing = !!on;
+    secBox.classList.toggle('is-editing', secEditing);
+    var btn = $('btnOrderEdit');
+    var label = $('btnOrderEditLabel');
+    if (btn) {
+      btn.classList.toggle('is-on', secEditing);
+      btn.setAttribute('aria-pressed', secEditing ? 'true' : 'false');
+      var ico = btn.querySelector('.ot-ico');
+      if (ico) ico.textContent = secEditing ? '✓' : '↕';
+    }
+    if (label) label.textContent = secEditing ? '완료' : '순서 편집';
+    var reset = $('btnOrderReset');
+    if (reset) reset.hidden = !secEditing;
+    var hint = $('orderHint');
+    if (hint) hint.hidden = !secEditing;
+
+    if (secEditing) {
+      syncSecMoves();
+      if (!quiet) {
+        /* 목록 처음부터 보이게 */
+        var sc = $('tideScroll');
+        if (sc) {
+          var r1 = secBox.getBoundingClientRect(), r2 = sc.getBoundingClientRect();
+          sc.scrollTop += (r1.top - r2.top) - 6;
+        }
+      }
+    } else {
+      endSecDrag();
+      saveSecOrder();
+      var hint2 = $('orderHint');
+      if (hint2) hint2.hidden = true;
+    }
+  }
+
+  function moveSec(el, dir) {
+    var list = secList();
+    var i = list.indexOf(el);
+    var j = i + dir;
+    if (i < 0 || j < 0 || j >= list.length) return;
+    if (dir < 0) secBox.insertBefore(el, list[j]);
+    else secBox.insertBefore(list[j], el);
+    pulseSec(el);
+    announceSec(el);
+    syncSecMoves();
+    saveSecOrder();
+    keepSecInView(el);
+    if (navigator.vibrate) { try { navigator.vibrate(8); } catch (err) { /* 무시 */ } }
+  }
+
+  /* ▲▼로 옮긴 카드가 화면 밖으로 나가면 보이는 자리로 따라가기 */
+  function keepSecInView(el) {
+    var sc = $('tideScroll');
+    if (!sc) return;
+    var r = el.getBoundingClientRect(), rs = sc.getBoundingClientRect();
+    if (r.top < rs.top + 8) sc.scrollTop -= (rs.top + 8 - r.top);
+    else if (r.bottom > rs.bottom - 8) sc.scrollTop += Math.min(r.bottom - (rs.bottom - 8), r.height);
+  }
+
+  /* ── 끌기 ──
+   * 바로 위·아래 이웃과만 자리를 바꿉니다(카드가 커서 여러 칸을 한번에 넘기면
+   * 손가락 밑에서 화면이 요동치기 때문에, 이웃의 중간선을 넘을 때만 한 칸씩). */
+  function secDragTo(y) {
+    if (!secDrag) return;
+    var el = secDrag.el;
+    for (var guard = 0; guard < 14; guard++) {
+      var next = el.nextElementSibling;
+      if (next && next.classList && next.classList.contains('tide-sec')) {
+        var rn = next.getBoundingClientRect();
+        if (y > rn.top + rn.height / 2) { secBox.insertBefore(next, el); continue; }
+      }
+      var prev = el.previousElementSibling;
+      if (prev && prev.classList && prev.classList.contains('tide-sec')) {
+        var rp = prev.getBoundingClientRect();
+        if (y < rp.top + rp.height / 2) { secBox.insertBefore(el, prev); continue; }
+      }
+      break;
+    }
+  }
+
+  function secAutoScroll() {
+    var sc = $('tideScroll');
+    if (!sc || !secScrollDir) return;
+    var before = sc.scrollTop;
+    sc.scrollTop = before + secScrollDir * 10;
+    if (sc.scrollTop !== before) secDragTo(secDrag ? secDrag.y : 0);
+  }
+
+  function secLoop() {
+    if (!secDrag && !secScrollDir) { secLoopOn = false; return; }
+    secAutoScroll();
+    requestAnimationFrame(secLoop);
+  }
+
+  function startSecDrag(el, y) {
+    if (!el || secDrag) return;
+    secDrag = { el: el, y: y };
+    el.classList.add('is-dragging');
+    syncSecMoves();
+    if (!secLoopOn) { secLoopOn = true; requestAnimationFrame(secLoop); }
+  }
+
+  function endSecDrag() {
+    secHold = null;
+    secScrollDir = 0;
+    if (!secDrag) return;
+    secDrag.el.classList.remove('is-dragging');
+    secDrag = null;
+    syncSecMoves();
+    saveSecOrder();
+  }
+
+  function onSecMove(ev) {
+    if (!secDrag) return;
+    secDrag.y = ev.clientY;
+    var sc = $('tideScroll');
+    if (sc) {
+      var r = sc.getBoundingClientRect();
+      var edge = 72;
+      secScrollDir = ev.clientY < r.top + edge ? -1 : (ev.clientY > r.bottom - edge ? 1 : 0);
+    }
+    secDragTo(ev.clientY);
+  }
+
+  function bindSecOrder() {
+    secBox = $('tideSections');
+    if (!secBox) return;
+
+    secDefault = secOrder();
+    buildSecTools();
+    var saved = storeGet(K_SECORDER, null);
+    if (saved && saved.length && saved.forEach) applySecOrder(saved);
+    syncSecMoves();
+    syncSecHidden();
+
+    var editBtn = $('btnOrderEdit');
+    if (editBtn) editBtn.addEventListener('click', function () { setSecEditing(!secEditing); });
+    var resetBtn = $('btnOrderReset');
+    if (resetBtn) {
+      resetBtn.addEventListener('click', function () {
+        endSecDrag();
+        applySecOrder(secDefault);
+        syncSecMoves();
+        saveSecOrder();
+        toast('기본 순서로 되돌렸어요');
+      });
+    }
+
+    /* ▲ ▼ */
+    secBox.addEventListener('click', function (ev) {
+      if (!secEditing) return;
+      var t = ev.target;
+      var mv = (t && t.closest) ? t.closest('.sec-move') : null;
+      if (!mv) return;
+      var el = mv.closest('.tide-sec');
+      if (el) moveSec(el, parseInt(mv.getAttribute('data-dir'), 10));
+    });
+
+    /* ≡ 끌기 + 카드 길게 누르기 */
+    secBox.addEventListener('pointerdown', function (ev) {
+      if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+      var t = ev.target;
+      if (!t || !t.closest) return;
+
+      var grip = t.closest('.sec-grip');
+      if (grip && secEditing) {
+        var gsec = grip.closest('.tide-sec');
+        if (gsec) { startSecDrag(gsec, ev.clientY); }
+        return;
+      }
+      if (secEditing) return;
+
+      /* 카드 안의 버튼·슬라이더·용어는 그냥 원래대로 동작하게 둡니다 */
+      if (t.closest('button, input, select, textarea, a, label, [data-term]')) return;
+      var sec = t.closest('.tide-sec');
+      if (!sec) return;
+
+      var hold = { sec: sec, x: ev.clientX, y: ev.clientY, timer: null };
+      hold.timer = setTimeout(function () {
+        if (secHold !== hold) return;
+        secHold = null;
+        setSecEditing(true, true);
+        sec.classList.add('is-holding');
+        setTimeout(function () { sec.classList.remove('is-holding'); }, 620);
+        if (navigator.vibrate) { try { navigator.vibrate(20); } catch (err) { /* 무시 */ } }
+        toast('순서 편집 · 카드를 끌거나 ▲▼로 옮겨 보세요');
+        startSecDrag(sec, hold.y);
+      }, HOLD_MS);
+      secHold = hold;
+    });
+
+    secBox.addEventListener('pointermove', function (ev) {
+      if (!secHold) return;
+      if (Math.abs(ev.clientX - secHold.x) > 8 || Math.abs(ev.clientY - secHold.y) > 8) {
+        clearTimeout(secHold.timer);
+        secHold = null;
+      }
+    });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (type) {
+      secBox.addEventListener(type, function () {
+        if (!secHold) return;
+        clearTimeout(secHold.timer);
+        secHold = null;
+      });
+    });
+
+    /* 길게 누르기 메뉴·글자 선택 막기 */
+    secBox.addEventListener('contextmenu', function (ev) {
+      if (secEditing || secHold) ev.preventDefault();
+    });
+
+    document.addEventListener('pointermove', onSecMove, { passive: true });
+    document.addEventListener('pointerup', endSecDrag);
+    document.addEventListener('pointercancel', endSecDrag);
+    /* 끌고 있는 동안에는 화면 스크롤 대신 카드를 옮깁니다 */
+    document.addEventListener('touchmove', function (ev) {
+      if (secDrag && ev.cancelable) ev.preventDefault();
+    }, { passive: false });
+  }
+
   /* ══════════════════════════ 탑뷰·낚시 조작 ══════════════════════════ */
   function bindTideExtras() {
     var slider = $('beachSlider');
@@ -3007,6 +3337,7 @@
   }
 
   function init() {
+    bindSecOrder();
     renderStationHeader();
     renderFavs();
     buildBeach();

@@ -1069,6 +1069,157 @@ input { font-family: inherit; }
   color: #eafffd;
 }
 
+/* ── 섹션 순서 편집 ─────────────────────────────────────
+   낚시하는 사람은 낚시 카드를 맨 위에 두고 싶어 하죠.
+   순서 편집을 켜면 카드마다 ≡(끌기) · ▲ · ▼ 가 붙고, 바뀐 순서는 이 기기에 저장됩니다.
+   (평소 화면은 그대로 — 도구 줄은 편집할 때만 보입니다) */
+
+.order-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  min-height: 30px;
+}
+.order-hint {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--muted);
+  padding-left: 2px;
+}
+.order-hint[hidden] { display: none; }
+
+.order-toggle,
+.order-reset {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--line-2);
+  background: rgba(255, 255, 255, .05);
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: -.01em;
+  color: #cfe0f5;
+  white-space: nowrap;
+  transition: background .15s ease, border-color .15s ease, color .15s ease, transform .12s ease;
+}
+.order-toggle { margin-left: auto; }
+.order-toggle .ot-ico { font-size: 12px; color: var(--cyan); line-height: 1; }
+.order-toggle:active,
+.order-reset:active { transform: scale(.96); background: rgba(255, 255, 255, .12); }
+.order-toggle.is-on {
+  color: #eafffd;
+  border-color: rgba(53, 224, 214, .55);
+  background: rgba(53, 224, 214, .18);
+}
+.order-toggle.is-on .ot-ico { color: #eafffd; }
+.order-reset { color: var(--muted); }
+.order-reset[hidden] { display: none; }
+
+.sr-status {
+  position: absolute;
+  width: 1px; height: 1px;
+  margin: -1px; padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* 섹션 한 덩어리 — 기본은 아무 상자도 없이 그대로(카드 여백은 그대로 흘러나옵니다) */
+.tide-sec { position: relative; }
+.tide-sec[hidden] { display: none; }
+
+.sec-tools {
+  display: none;
+  align-items: center;
+  gap: 7px;
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-radius: 13px;
+  border: 1px dashed rgba(53, 224, 214, .38);
+  background: rgba(53, 224, 214, .07);
+}
+.tide-sections.is-editing .sec-tools { display: flex; }
+
+.sec-grip {
+  flex: 0 0 auto;
+  width: 36px; height: 32px;
+  display: grid; place-items: center;
+  border-radius: 9px;
+  border: 1px solid rgba(53, 224, 214, .4);
+  background: rgba(53, 224, 214, .14);
+  color: #6ff6e6;
+  font-size: 16px; font-weight: 800; line-height: 1;
+  touch-action: none;
+  cursor: grab;
+}
+.sec-grip:active { background: rgba(53, 224, 214, .26); }
+
+.sec-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #dcecff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sec-name i { font-style: normal; margin-right: 5px; }
+
+.sec-move {
+  flex: 0 0 auto;
+  width: 38px; height: 32px;
+  display: grid; place-items: center;
+  border-radius: 9px;
+  border: 1px solid var(--line-2);
+  background: rgba(255, 255, 255, .07);
+  font-size: 11px;
+  color: #dcecff;
+  touch-action: manipulation;
+}
+.sec-move:active { background: rgba(255, 255, 255, .18); }
+.sec-move[disabled] { opacity: .26; }
+
+/* 편집 중에는 카드 속 버튼·슬라이더가 눌리지 않게 (끌기·이동에 집중) */
+.tide-sections.is-editing .tide-sec > .card,
+.tide-sections.is-editing .tide-sec > .gloss-strip,
+.tide-sections.is-editing .tide-sec > .sec-head,
+.tide-sections.is-editing .tide-sec > .event-list,
+.tide-sections.is-editing .tide-sec > .stat-row { pointer-events: none; }
+
+/* 끌고 있는 섹션 강조 */
+.tide-sec.is-dragging > .card,
+.tide-sec.is-dragging > .gloss-strip {
+  border-color: rgba(53, 224, 214, .55);
+  box-shadow: 0 0 0 1px rgba(53, 224, 214, .3), 0 22px 44px -22px rgba(0, 0, 0, .95);
+}
+.tide-sec.is-dragging .sec-tools {
+  border-style: solid;
+  border-color: rgba(53, 224, 214, .8);
+  background: rgba(53, 224, 214, .2);
+}
+.tide-sec.is-dragging .sec-grip { cursor: grabbing; background: rgba(53, 224, 214, .34); }
+
+.tide-sec.is-holding .sec-tools,
+.tide-sec.is-moved .sec-tools { animation: secPulse .5s ease; }
+@keyframes secPulse {
+  0% { background: rgba(53, 224, 214, .38); border-style: solid; }
+  100% { background: rgba(53, 224, 214, .07); }
+}
+
+/* 길게 누르는 동안 글자 선택·길게 누르기 메뉴 막기 */
+.tide-sections { -webkit-touch-callout: none; }
+.tide-sections.is-editing .card { -webkit-user-select: none; user-select: none; }
+
 @keyframes fadeIn { from { opacity: 0 } to { opacity: 1 } }
 @keyframes slideUp { from { transform: translateY(24px); opacity: .6 } to { transform: none; opacity: 1 } }
 
