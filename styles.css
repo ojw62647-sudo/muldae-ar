@@ -38,6 +38,10 @@ html, body {
   line-height: 1.45;
   letter-spacing: -0.01em;
   overscroll-behavior: none;
+  /* 휴대폰의 글자 크기 설정(글자 확대)이 레이아웃을 밀어내지 않게 */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  overflow-x: hidden;
 }
 
 body {
@@ -80,6 +84,7 @@ input { font-family: inherit; }
 .scroll {
   flex: 1;
   overflow-y: auto;
+  overflow-x: hidden;
   -webkit-overflow-scrolling: touch;
   padding: 4px 16px calc(var(--tab-h) + var(--safe-b) + 28px);
   scrollbar-width: none;
@@ -174,8 +179,8 @@ input { font-family: inherit; }
   backdrop-filter: blur(8px);
 }
 
-.card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
-.card-head h2 { font-size: 14.5px; font-weight: 700; letter-spacing: -0.01em; }
+.card-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; margin-bottom: 6px; }
+.card-head h2 { font-size: 14.5px; font-weight: 700; letter-spacing: -0.01em; min-width: 0; }
 
 .muted { color: var(--muted); font-size: 12.5px; font-weight: 500; }
 
@@ -607,7 +612,7 @@ input { font-family: inherit; }
 #alignSave { background: linear-gradient(120deg, #2f8bff, #24d3c9); color: #041220; border: 0; }
 
 /* ── calendar ──────────────────────────────────────── */
-.cal-card { padding: 14px 12px 12px; }
+.cal-card { padding: 14px 12px 12px; overflow: hidden; }
 .cal-head { display: flex; align-items: center; justify-content: space-between; padding: 0 4px 8px; }
 .cal-title { font-size: 15px; font-weight: 800; letter-spacing: -0.02em; }
 .cal-nav {
@@ -617,46 +622,80 @@ input { font-family: inherit; }
   font-size: 18px; line-height: 1; color: var(--muted);
 }
 .cal-nav:active { background: rgba(255,255,255,.12); }
-.cal-dow { display: grid; grid-template-columns: repeat(7, 1fr); text-align: center; font-size: 10.5px; color: var(--muted-2); font-weight: 700; padding-bottom: 6px; }
+.cal-dow {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 3px;
+  text-align: center;
+  font-size: 10.5px; color: var(--muted-2); font-weight: 700;
+  padding: 0 1px 6px;
+}
 .cal-dow .sun { color: #ff8a8a; }
 .cal-dow .sat { color: #8fb8ff; }
 
-.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
+/* 7칸 달력: 칸은 절대 1/7보다 넓어지지 않고(minmax(0,1fr) + min-width:0),
+   날짜 → 조차 숫자 → 물때 막대 순서로 위에서 아래로 쌓입니다(겹침 없음). */
+.cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; width: 100%; }
 .cal-cell {
   position: relative;
-  aspect-ratio: 1 / 1.14;
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
   border-radius: 11px;
   border: 1px solid transparent;
   background: none;
   display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
-  padding-top: 5px;
+  gap: 0;
+  padding: 5px 1px 5px;
+  overflow: hidden;
   color: var(--text);
   font-size: 12.5px; font-weight: 700;
   font-variant-numeric: tabular-nums;
+  line-height: 1.15;
 }
 .cal-cell.is-empty { visibility: hidden; }
-.cal-cell .d { line-height: 1; }
+.cal-cell .d { display: block; font-size: 12.5px; line-height: 1.15; }
 .cal-cell.is-sun .d { color: #ff9d9d; }
 .cal-cell.is-sat .d { color: #9dc0ff; }
 .cal-cell.is-today { border-color: rgba(255,255,255,.35); }
 .cal-cell.is-sel { background: linear-gradient(160deg, rgba(47,139,255,.35), rgba(36,211,201,.28)); border-color: rgba(53,224,214,.55); box-shadow: 0 8px 18px -12px #24d3c9; }
 .cal-cell.is-sel .d { color: #fff; }
+.cal-cell .rng {
+  display: block;
+  max-width: 100%;
+  margin-top: 1px;
+  font-size: 9px; font-weight: 800; line-height: 1.2;
+  color: var(--muted); letter-spacing: -0.02em;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.cal-cell .bar-slot {
+  display: flex; align-items: center; justify-content: center;
+  width: 100%; height: 6px;
+  margin-top: auto;
+}
 .cal-cell .bar {
-  position: absolute; left: 22%; right: 22%; bottom: 6px;
+  display: block;
+  width: 60%; min-width: 0; height: 100%;
   border-radius: 99px;
   background: linear-gradient(180deg, #35e0d6, #2f6bff);
-  opacity: .85;
-  min-height: 2px;
+  opacity: .9;
+  transition: width .3s ease;
 }
 .cal-cell .bar.sari { background: linear-gradient(180deg, #ffd479, #ff9a3d); }
 .cal-cell .bar.jogeum { background: linear-gradient(180deg, #7fa6c6, #40607e); }
-.cal-cell .rng { position: absolute; bottom: 26px; font-size: 8.5px; font-weight: 800; color: var(--muted); letter-spacing: -0.02em; }
 .cal-cell.is-sel .rng { color: #eafcff; }
-.cal-legend { display: flex; gap: 14px; justify-content: center; margin-top: 10px; font-size: 10.5px; color: var(--muted); font-weight: 600; }
+.cal-legend { display: flex; flex-wrap: wrap; gap: 8px 14px; justify-content: center; margin-top: 10px; font-size: 10.5px; color: var(--muted); font-weight: 600; }
 .cal-legend .cd { display: inline-block; width: 10px; height: 4px; border-radius: 9px; margin-right: 4px; vertical-align: middle; }
 .cd-sari { background: linear-gradient(90deg,#ffd479,#ff9a3d); }
 .cd-mul { background: linear-gradient(90deg,#35e0d6,#2f6bff); }
 .cd-jogeum { background: linear-gradient(90deg,#7fa6c6,#40607e); }
+
+@media (min-width: 520px) {
+  .cal-cell { min-height: 62px; padding: 7px 2px 6px; }
+  .cal-cell .d { font-size: 13.5px; }
+  .cal-cell .rng { font-size: 10px; margin-top: 2px; }
+  .cal-cell .bar-slot { height: 7px; }
+}
 
 .day-card .event-list.compact { gap: 6px; }
 .event-list.compact .event { padding: 9px 12px; }

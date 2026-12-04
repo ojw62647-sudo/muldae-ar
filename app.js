@@ -1668,7 +1668,7 @@
       if (date.getDay() === 6) cell.classList.add('is-sat');
       if (dk === todayK) cell.classList.add('is-today');
       if (dk === state.cal.selected) cell.classList.add('is-sel');
-      cell.innerHTML = '<span class="d">' + d + '</span><span class="rng"></span><span class="bar" style="height:0"></span>';
+      cell.innerHTML = '<span class="d">' + d + '</span><span class="rng"></span><span class="bar-slot"><span class="bar"></span></span>';
       cell.addEventListener('click', function (ev) {
         var target = ev.currentTarget;
         state.cal.selected = target.getAttribute('data-dk');
@@ -1694,11 +1694,11 @@
     var bar = cell.querySelector('.bar');
     var rng = cell.querySelector('.rng');
     if (!bar) return;
-    if (info === undefined) { bar.style.height = '0'; rng.textContent = ''; return; }
-    if (info === null) { bar.style.height = '0'; rng.textContent = '—'; return; }
+    if (info === undefined) { bar.style.width = '0'; rng.textContent = ''; return; }
+    if (info === null) { bar.style.width = '0'; rng.textContent = '—'; return; }
     var maxRange = 900;
-    var hgt = clamp(Math.round((info.range / maxRange) * 15), 2, 15);
-    bar.style.height = hgt + 'px';
+    var pct = clamp(Math.round((info.range / maxRange) * 100), 30, 100);
+    bar.style.width = pct + '%';
     bar.className = 'bar ' + (info.kind.key === 'sari' ? 'sari' : (info.kind.key === 'jogeum' ? 'jogeum' : ''));
     rng.textContent = Math.round(info.range);
   }
@@ -2104,6 +2104,17 @@
       if (isSecure) {
         window.addEventListener('load', function () {
           navigator.serviceWorker.register('./sw.js').catch(function () {});
+        });
+        /* 새 버전(sw.js의 VERSION)이 설치되면 한 번만 새로고침해서
+           바뀐 CSS/JS를 바로 보여줍니다(예전 캐시가 화면에 남지 않도록). */
+        var hadController = !!navigator.serviceWorker.controller;
+        navigator.serviceWorker.addEventListener('controllerchange', function () {
+          if (!hadController) { hadController = true; return; }
+          try {
+            if (sessionStorage.getItem('tidear.reloaded') === '1') return;
+            sessionStorage.setItem('tidear.reloaded', '1');
+          } catch (e) {}
+          location.reload();
         });
       }
     }
