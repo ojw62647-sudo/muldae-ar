@@ -2106,15 +2106,18 @@
           navigator.serviceWorker.register('./sw.js').catch(function () {});
         });
         /* 새 버전(sw.js의 VERSION)이 설치되면 한 번만 새로고침해서
-           바뀐 CSS/JS를 바로 보여줍니다(예전 캐시가 화면에 남지 않도록). */
+           바뀌 CSS/JS를 바로 보여줍니다(예전 캐시가 화면에 남지 않도록).
+           서비스 워커가 먼저 c.navigate()로 새로 열어 주면 이 타이머는 사라집니다. */
         var hadController = !!navigator.serviceWorker.controller;
         navigator.serviceWorker.addEventListener('controllerchange', function () {
           if (!hadController) { hadController = true; return; }
-          try {
-            if (sessionStorage.getItem('tidear.reloaded') === '1') return;
-            sessionStorage.setItem('tidear.reloaded', '1');
-          } catch (e) {}
-          location.reload();
+          setTimeout(function () {
+            try {
+              if (sessionStorage.getItem('tidear.reloaded') === '1') return;
+              sessionStorage.setItem('tidear.reloaded', '1');
+            } catch (e) {}
+            location.reload();
+          }, 700);
         });
       }
     }

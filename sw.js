@@ -2,7 +2,7 @@
  * 앱 껍데기(index/css/js/아이콘)는 캐시해서 오프라인에서도 열리고,
  * 조석 데이터(/api/tide 중계 서버 · apis.data.go.kr)는 항상 네트워크에서 새로 받아옵니다.
  */
-var VERSION = 'tidear-v1.2.1';
+var VERSION = 'tidear-v1.2.2';
 var CORE = [
   './',
   './index.html',
@@ -26,12 +26,29 @@ self.addEventListener('install', function (event) {
 self.addEventListener('activate', function (event) {
   event.waitUntil(
     caches.keys().then(function (keys) {
-      return Promise.all(keys.map(function (k) {
-        return k === VERSION ? null : caches.delete(k);
-      }));
-    }).then(function () { return self.clients.claim(); })
+      var stale = keys.filter(function (k) { return k !== VERSION; });
+      return Promise.all(stale.map(function (k) { return caches.delete(k); }))
+        .then(function () { return stale.length > 0; });
+    }).then(function (upgraded) {
+      return self.clients.claim().then(function () {
+        /* 예전 캐시가 있던 업그레이드라면(버전이 바뀌었다면) 이미 열려 있는
+           화면을 한 번 새로 열어 새 CSS/JS를 보여줍니다. 예전 버전의 app.js에는
+           새로고침 코드가 없으니 여기서 해 줍니다.
+           ※ activate 처리 중에 navigate를 기다리면 서로 막히므로, 활성화가
+             끝난 뒤(타이머)에 부릅니다. */
+        if (upgraded) setTimeout(reloadClients, 0);
+      });
+    })
   );
 });
+
+function reloadClients() {
+  self.clients.matchAll({ type: 'window' }).then(function (list) {
+    list.forEach(function (c) {
+      try { c.navigate(c.url).catch(function () {}); } catch (e) {}
+    });
+  });
+}
 
 self.addEventListener('fetch', function (event) {
   var req = event.request;
