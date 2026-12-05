@@ -1,0 +1,77 @@
+// 물때랑 — TWA 앱 모듈
+// 업로드 키 정보는 저장소에 올리지 않습니다(keystore.properties 는 .gitignore 에 있음).
+plugins {
+    id 'com.android.application'
+}
+
+// 업로드 키 설정: playstore/twa/keystore.properties 또는 playstore/keystore.properties
+// (둘 다 .gitignore 에 있어 공개 저장소에 올라가지 않습니다)
+def keystorePropsFile = rootProject.file('keystore.properties')
+if (!keystorePropsFile.exists()) {
+    keystorePropsFile = rootProject.file('../keystore.properties')
+}
+def keystoreProps = new Properties()
+if (keystorePropsFile.exists()) {
+    keystorePropsFile.withInputStream { keystoreProps.load(it) }
+}
+
+android {
+    namespace 'kr.fixerlocation.muldaerang'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'kr.fixerlocation.muldaerang'
+        minSdk 24
+        targetSdk 36
+        versionCode 1
+        versionName '1.0.0'
+        // 한국어 앱
+        resourceConfigurations += ['ko']
+    }
+
+    signingConfigs {
+        release {
+            if (keystorePropsFile.exists() && keystoreProps['storeFile']) {
+                storeFile rootProject.file(keystoreProps['storeFile'])
+                storePassword keystoreProps['storePassword']
+                keyAlias keystoreProps['keyAlias']
+                keyPassword keystoreProps['keyPassword']
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            shrinkResources false
+            signingConfig keystorePropsFile.exists() && keystoreProps['storeFile']
+                    ? signingConfigs.release : null
+        }
+        debug {
+            applicationIdSuffix '.debug'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    bundle {
+        language {
+            // 웹앱을 감싸는 껍데기라 언어 분할로 리소스를 떼어내지 않습니다.
+            enableSplit = false
+        }
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
+
+dependencies {
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.8.0'
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+    implementation 'androidx.core:core:1.13.1'
+}

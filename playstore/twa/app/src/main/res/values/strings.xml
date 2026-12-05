@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">물때랑</string>
+    <!-- Digital Asset Links: 이 앱이 https://muldae-ar-app.vercel.app/ 을 자기 사이트로 취급 -->
+    <string name="asset_statements">
+        [{
+            \"relation\": [\"delegate_permission/common.handle_all_urls\"],
+            \"target\": {
+                \"namespace\": \"web\",
+                \"site\": \"https://muldae-ar-app.vercel.app/\"
+            }
+        }]
+    </string>
+    <string name="provider_authority">kr.fixerlocation.muldaerang.fileprovider</string>
+</resources>

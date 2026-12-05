@@ -1,3 +1,15 @@
 node_modules/
 .DS_Store
 .section-order-report.json
+
+# ── Play 스토어 업로드 키·빌드 결과물 (공개 저장소에 올리지 않음) ──
+playstore/upload-keystore.jks
+playstore/*.jks
+playstore/*.keystore
+playstore/keystore.properties
+playstore/twa/local.properties
+playstore/twa/.gradle/
+playstore/twa/build/
+playstore/twa/app/build/
+playstore/KEYSTORE-README.md
+playstore/build-output/

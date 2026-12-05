@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "kr.fixerlocation.muldaerang",
+      "sha256_cert_fingerprints": [
+        "AE:B7:6A:8B:F5:83:AE:CE:A3:08:F4:88:19:53:61:6A:5A:27:EC:28:80:A0:1C:8A:0B:86:5A:A8:E1:E7:37:00"
+      ]
+    }
+  }
+]

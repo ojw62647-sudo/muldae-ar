@@ -1,0 +1,4 @@
+// 물때랑 — Trusted Web Activity (TWA) 앱 모듈을 빌드하는 루트 빌드 파일
+plugins {
+    id 'com.android.application' version '8.10.1' apply false
+}

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 앱 테마 색: manifest.json 의 theme_color/background_color(#050d1c)와 같게 -->
+    <color name="statusBarColor">#050d1c</color>
+    <color name="navigationBarColor">#050d1c</color>
+    <color name="splashBackground">#050d1c</color>
+    <color name="ic_launcher_background">#071b30</color>
+</resources>
