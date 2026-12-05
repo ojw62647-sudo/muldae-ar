@@ -1,4 +1,4 @@
-/* 물때 AR — 조위관측소 목록
+/* 물때랑 — 조위관측소 목록
  * 모든 obsCode 는 국립해양조사원 「조석예보(고·저조)」 API
  * (tideFcstHghLw/GetTideFcstHghLwApiService) 로 응답(resultCode "00")을 확인한 코드입니다.
  * 좌표(lat/lon)는 API 응답의 관측소 좌표를 그대로 사용했습니다.

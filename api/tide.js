@@ -1,5 +1,5 @@
 /* ══════════════════════════════════════════════════════════════
- * 물때 AR — /api/tide
+ * 물때랑 — /api/tide
  * 국립해양조사원 「조석예보(고·저조)」 API 중계 서버 (Vercel Serverless Function)
  *
  * · data.go.kr 인증키는 Vercel 환경변수(DATA_GO_KR_API_KEY)에만 있고

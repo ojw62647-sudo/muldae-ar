@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 물때 AR — GitHub Pages 배포 스크립트
+# 물때랑 — GitHub Pages 배포 스크립트
 #
 # 선행 조건: GitHub 에 빈 공개 저장소가 있어야 합니다.
 #   1) github.com/new → Repository name: muldae-ar → Public → Create (README 추가하지 않음)
@@ -27,7 +27,7 @@ fi
 
 echo "▶ 커밋 확인"
 git add -A
-git -c core.pager=cat diff --cached --quiet || git commit -m "물때 AR 배포"
+git -c core.pager=cat diff --cached --quiet || git commit -m "물때랑 배포"
 
 echo "▶ 푸시"
 git branch -M "$BRANCH"

@@ -1,4 +1,4 @@
-/* 물때 AR — styles
+/* 물때랑 — styles
  * mobile-first, dark ocean theme
  */
 :root {
@@ -243,6 +243,21 @@ input { font-family: inherit; }
   font-size: 12.5px;
   padding: 2px 2px 0;
   font-weight: 500;
+}
+
+/* 앱 이름 머리말 */
+.app-brand {
+  display: flex; align-items: baseline; gap: 7px;
+  padding: 2px 2px 0; margin: 0;
+  line-height: 1.25;
+}
+.app-brand b {
+  font-size: 16px; font-weight: 800; letter-spacing: -0.03em;
+  color: var(--text);
+}
+.app-brand span {
+  font-size: 11px; font-weight: 600; color: var(--muted-2);
+  letter-spacing: 0.01em;
 }
 
 /* ── hero ──────────────────────────────────────────── */

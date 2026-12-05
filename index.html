@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
-<title>물때 AR — 오늘의 밀물·썰물</title>
-<meta name="description" content="국립해양조사원 조석예보로 오늘의 밀물·썰물을 확인하고, 카메라 AR로 물이 어디까지 들어오는지 미리 보는 앱.">
+<title>물때랑 — AR 바다 물때표</title>
+<meta name="description" content="물때랑 — 국립해양조사원 조석예보로 오늘의 밀물·썰물을 확인하고, 카메라 AR로 물이 어디까지 들어오는지 미리 보는 앱.">
 <meta name="theme-color" content="#050d1c">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="물때 AR">
+<meta name="apple-mobile-web-app-title" content="물때랑">
 <link rel="manifest" href="./manifest.json">
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="./icon-192.png">
@@ -37,6 +37,7 @@
     </header>
 
     <div class="scroll" id="tideScroll">
+      <p class="app-brand"><b>물때랑</b><span>AR 바다 물때표</span></p>
       <p class="station-meta" id="stationMeta">관측소 · 국립해양조사원 조석예보</p>
 
       <!-- 섹션 순서 편집 — 낚시하는 사람은 낚시 카드를 맨 위로 올려 둘 수 있어요 -->
@@ -306,7 +307,7 @@
         <div class="event-list compact" id="dayEvents"><div class="loading-row">불러오는 중…</div></div>
         <button class="btn-primary" id="btnArFromCal" type="button">
           <svg class="ico sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3l1.5-2h7L17 7h3v12H4z"/><circle cx="12" cy="13" r="3.4"/></svg>
-          이 날 물때 AR로 보기
+          이 날 물때랑으로 보기
         </button>
       </div>
 

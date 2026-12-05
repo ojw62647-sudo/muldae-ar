@@ -1,4 +1,4 @@
-"""물때 AR 아이콘 생성 — icon.svg 와 같은 구성(노을·수평선·물결)을 PIL 로 그린다."""
+"""물때랑 아이콘 생성 — icon.svg 와 같은 구성(노을·수평선·물결)을 PIL 로 그린다."""
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
