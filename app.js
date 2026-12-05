@@ -3804,23 +3804,6 @@
       if (state.tab === 'tide' && state.day) renderTide();
     }, 60000);
 
-    /* 설치 배너 */
-    window.addEventListener('beforeinstallprompt', function (e) {
-      e.preventDefault();
-      window.__installPrompt = e;
-      $('btnInstall').hidden = false;
-    });
-    $('btnInstall').addEventListener('click', function () {
-      var p = window.__installPrompt;
-      if (p) {
-        p.prompt();
-        p.userChoice.then(function () { $('btnInstall').hidden = true; });
-        window.__installPrompt = null;
-      } else {
-        toast('브라우저 메뉴에서 "홈 화면에 추가"를 눌러주세요');
-      }
-    });
-
     /* 서비스 워커 */
     if ('serviceWorker' in navigator) {
       var isSecure = location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
