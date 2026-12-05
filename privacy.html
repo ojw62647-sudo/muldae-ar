@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>개인정보처리방침 — 물때 AR</title>
+<meta name="description" content="물때 AR(픽서 로케이션)의 개인정보처리방침. 카메라·위치 권한 사용 범위, 기기 저장 정보, 외부 데이터 출처를 안내합니다.">
+<meta name="theme-color" content="#050d1c">
+<meta name="robots" content="index,follow">
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="./icon-192.png">
+<style>
+  :root {
+    --bg: #050d1c;
+    --text: #eaf2ff;
+    --muted: #8aa2be;
+    --muted-2: #63799a;
+    --line: rgba(255, 255, 255, 0.085);
+    --card: rgba(255, 255, 255, 0.045);
+    --cyan: #35e0d6;
+    --sky: #3ba9ff;
+    --gold: #ffc247;
+    --radius: 20px;
+    --font: "Pretendard", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    min-height: 100%;
+    background:
+      radial-gradient(120% 70% at 50% -10%, #0e2b4d 0%, rgba(9, 27, 51, 0) 60%),
+      radial-gradient(80% 50% at 100% 100%, #0a223c 0%, rgba(5, 13, 28, 0) 70%),
+      var(--bg);
+    background-attachment: fixed;
+    color: var(--text);
+    font-family: var(--font);
+    font-size: 15px;
+    line-height: 1.65;
+    letter-spacing: -0.01em;
+    word-break: keep-all; /* 한국어 단어 중간에서 줄바꿈되지 않게 */
+    overflow-wrap: break-word;
+    padding: 0 16px calc(40px + env(safe-area-inset-bottom, 0px));
+    overflow-x: hidden;
+  }
+  .doc { max-width: 720px; margin: 0 auto; }
+
+  .doc-head {
+    display: flex; align-items: center; gap: 10px;
+    padding: calc(18px + env(safe-area-inset-top, 0px)) 2px 14px;
+  }
+  .doc-head img { width: 34px; height: 34px; border-radius: 10px; flex: 0 0 auto; }
+  .doc-head .brand { font-size: 15px; font-weight: 700; letter-spacing: -0.02em; }
+  .doc-head .brand small { display: block; font-size: 11px; font-weight: 500; color: var(--muted-2); letter-spacing: 0; }
+  .doc-head a.back {
+    margin-left: auto; flex: 0 0 auto;
+    font-size: 12px; color: var(--sky); text-decoration: none;
+    border: 1px solid var(--line); border-radius: 999px; padding: 6px 11px;
+    background: var(--card);
+  }
+
+  h1 { font-size: 23px; line-height: 1.3; letter-spacing: -0.03em; margin: 6px 2px 4px; }
+  .sub { margin: 0 2px 0; font-size: 12.5px; color: var(--muted-2); }
+
+  .card {
+    margin-top: 14px; padding: 16px 16px 14px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+  }
+  .card h2 {
+    display: flex; align-items: center; gap: 8px;
+    margin: 0 0 8px; font-size: 15.5px; line-height: 1.35; letter-spacing: -0.02em;
+  }
+  .card h2 .n {
+    flex: 0 0 auto; display: inline-grid; place-items: center;
+    width: 22px; height: 22px; border-radius: 7px;
+    font-size: 11.5px; font-weight: 700; color: #04121f;
+    background: linear-gradient(160deg, var(--cyan), var(--sky));
+  }
+  .card h3 { margin: 14px 0 4px; font-size: 13.5px; color: var(--text); letter-spacing: -0.01em; }
+  .card p { margin: 0 0 8px; font-size: 13.5px; color: #cddcf0; }
+  .card p:last-child { margin-bottom: 0; }
+  .card ul { margin: 4px 0 8px; padding-left: 18px; }
+  .card li { font-size: 13.5px; color: #cddcf0; margin: 3px 0; }
+  .card li::marker { color: var(--sky); }
+  .card small { font-size: 12px; color: var(--muted-2); }
+  b, strong { color: #fff; font-weight: 700; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px; padding: 1px 5px; border-radius: 6px;
+    background: rgba(255, 255, 255, 0.08); color: #cfe6ff;
+    word-break: break-all;
+  }
+  a { color: var(--sky); }
+
+  .perm {
+    margin: 8px 0 0; padding: 11px 12px;
+    border-radius: 14px; background: rgba(255, 255, 255, 0.03);
+    border: 1px solid var(--line);
+  }
+  .perm:first-of-type { margin-top: 10px; }
+  .perm .pt { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 3px; }
+  .perm .pt b { font-size: 13.5px; }
+  .perm .pt span {
+    font-size: 10.5px; letter-spacing: 0.02em; color: var(--muted);
+    border: 1px solid var(--line); border-radius: 999px; padding: 1px 7px;
+  }
+  .perm p { margin: 0; font-size: 12.8px; color: var(--muted); }
+
+  .note {
+    margin-top: 14px; padding: 13px 14px;
+    border-radius: 14px;
+    background: linear-gradient(180deg, rgba(255, 194, 71, 0.11), rgba(255, 194, 71, 0.04));
+    border: 1px solid rgba(255, 194, 71, 0.3);
+  }
+  .note p { margin: 0; font-size: 12.8px; color: #ffe9bd; line-height: 1.6; }
+  .note b { color: #fff3d4; }
+
+  table.tbl { width: 100%; border-collapse: collapse; margin: 8px 0 4px; font-size: 12.6px; table-layout: fixed; }
+  table.tbl th, table.tbl td {
+    text-align: left; padding: 7px 8px; vertical-align: top;
+    border-bottom: 1px solid var(--line); color: #cddcf0;
+    line-height: 1.55;
+  }
+  table.tbl th:first-child, table.tbl td:first-child { width: 38%; padding-left: 0; }
+  table.tbl th:last-child, table.tbl td:last-child { padding-right: 0; }
+  table.tbl th { color: var(--muted); font-weight: 600; font-size: 11.5px; }
+  table.tbl td small { font-size: 11px; line-height: 1.5; display: inline-block; margin-top: 2px; }
+  table.tbl code { word-break: break-all; }
+  table.tbl tr:last-child td { border-bottom: 0; }
+  table.tbl td a { word-break: break-all; }
+
+  .doc-foot {
+    margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line);
+    font-size: 12px; color: var(--muted-2); line-height: 1.7;
+  }
+  .doc-foot .ops { color: var(--muted); }
+  .doc-foot a { color: var(--sky); text-decoration: none; border-bottom: 1px solid rgba(59, 169, 255, 0.35); }
+
+  @media (min-width: 600px) {
+    body { padding-left: 24px; padding-right: 24px; }
+    h1 { font-size: 26px; }
+  }
+</style>
+</head>
+<body>
+<div class="doc">
+
+  <header class="doc-head">
+    <img src="./icon-192.png" alt="물때 AR 앱 아이콘">
+    <div class="brand">물때 AR<small>픽서 로케이션</small></div>
+    <a class="back" href="./index.html">앱 열기</a>
+  </header>
+
+  <h1>개인정보처리방침</h1>
+  <p class="sub">시행일 2026년 12월 5일 · 최종 개정 2026년 12월 5일</p>
+
+  <div class="card">
+    <h2><span class="n">1</span>한눈에 보기</h2>
+    <p><b>물때 AR</b>(이하 “앱”)은 개인사업자 <b>픽서 로케이션</b>(이하 “사업자”)이 운영합니다. 앱은 회원가입이나 로그인이 없고, 이름·전화번호·이메일 같은 개인정보를 <b>수집하지 않습니다</b>.</p>
+    <ul>
+      <li>카메라와 위치는 앱 기능을 그 자리에서 보여 주는 데만 쓰이고, <b>사진·영상·위치가 서버로 전송되거나 저장되지 않습니다.</b></li>
+      <li>즐겨찾기·화면 설정은 <b>이용자 기기 안에만</b> 저장됩니다.</li>
+      <li>광고, 추적, 이용자 분석 도구를 넣지 않았고, 개인정보를 <b>제3자에게 판매·제공하지 않습니다.</b></li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2><span class="n">2</span>기기 권한과 사용 목적</h2>
+    <p>앱은 아래 두 가지 권한을 이용자가 허용한 경우에만 사용합니다. 허용하지 않아도 나머지 기능은 그대로 쓸 수 있습니다.</p>
+
+    <div class="perm">
+      <div class="pt"><b>카메라</b><span>CAMERA · getUserMedia</span></div>
+      <p>‘AR 수위’ 화면에서 지금 보고 있는 바다 위에 물높이 선을 겹쳐 보여 주기 위해서만 씁니다. 영상은 <b>기기 화면 안에서 실시간으로 처리</b>되며, 사진이나 동영상으로 <b>촬영·녹음·저장되지 않고 어떤 서버로도 전송되지 않습니다.</b> 다른 화면으로 이동하거나 앱을 벗어나면 카메라는 바로 꺼집니다.</p>
+    </div>
+
+    <div class="perm">
+      <div class="pt"><b>위치</b><span>ACCESS_FINE_LOCATION · Geolocation</span></div>
+      <p>‘내 위치에서 가까운 관측소’를 찾고, 그 관측소의 지역 물때·바다 날씨를 보여 주는 데만 씁니다. 위치는 <b>기기 안에서 가장 가까운 관측소를 계산하는 데만</b> 쓰이고 저장되지 않습니다. 이용자의 좌표가 외부로 보내지지 않으며, 날씨 조회에는 <b>선택한 관측소의 좌표</b>가 쓰입니다. 위치 정보를 판매하거나 광고에 이용하지 않습니다.</p>
+    </div>
+
+    <p><small>권한은 언제든지 휴대폰 설정 → 애플리케이션 → 물때 AR → 권한에서 끌 수 있습니다.</small></p>
+  </div>
+
+  <div class="card">
+    <h2><span class="n">3</span>기기에 저장되는 정보</h2>
+    <p>앱은 아래 값들을 브라우저·앱의 <b>로컬 저장소(localStorage)</b>에만 저장합니다. 서버로 보내지 않으며, 앱을 삭제하거나 앱 안의 ‘초기화’를 누르면 함께 지워집니다.</p>
+    <table class="tbl">
+      <tr><th>항목</th><th>내용</th></tr>
+      <tr><td>즐겨찾는 관측소</td><td>이용자가 담아 둔 관측소 목록</td></tr>
+      <tr><td>화면 설정</td><td>‘지역 물때’ 카드 순서, 눈높이·거리 보정값, 마지막으로 보던 관측소</td></tr>
+      <tr><td>임시 캐시</td><td>방금 받아 온 조석 예보·날씨(오프라인에서도 열리도록 잠시 보관)</td></tr>
+      <tr><td>중계 서버 주소·API 키<br>(선택)</td><td>이용자가 ‘데이터 연결’에 직접 입력한 경우에만. 입력한 키는 기기에만 저장되고 사업자 서버로 보내지 않습니다.</td></tr>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2><span class="n">4</span>외부 데이터 출처와 전송되는 값</h2>
+    <p>조석·날씨 정보를 받아 오기 위해 아래 서비스에 요청을 보냅니다. 요청에는 <b>관측소 코드·좌표·날짜</b>만 담기며, 이름·전화번호·기기 식별자 같은 개인 식별 정보는 담기지 않습니다.</p>
+    <table class="tbl">
+      <tr><th>서비스</th><th>받는 정보 · 목적</th></tr>
+      <tr>
+        <td>국립해양조사원 조석예보<br><small>공공데이터포털(data.go.kr) · 앱의 중계 서버 <code>/api/tide</code> 경유</small></td>
+        <td>오늘의 만조·간조 시각과 조위. 앱은 브라우저에서 공공데이터포털로 직접 요청하지 않고, 사업자가 운영하는 중계 서버(<code>muldae-ar-app.vercel.app/api/tide</code>)를 거쳐 받아 옵니다.</td>
+      </tr>
+      <tr>
+        <td>Open-Meteo<br><small>api.open-meteo.com · marine-api.open-meteo.com</small></td>
+        <td>관측소 위치의 기온·바람·파고. 이용자 기기에서 관측소 좌표로 직접 요청합니다.</td>
+      </tr>
+      <tr>
+        <td>Vercel<br><small>앱 호스팅</small></td>
+        <td>앱 화면 파일과 중계 서버를 제공합니다. 호스팅 사업자의 일반적인 접속 기록(IP 주소, 접속 시각 등)이 남을 수 있으나, 사업자는 이를 개인 식별 목적으로 이용하거나 별도로 보관하지 않습니다.</td>
+      </tr>
+    </table>
+    <p><small>각 외부 서비스의 개인정보 처리 방식은 해당 기관·사업자의 방침을 따릅니다.</small></p>
+  </div>
+
+  <div class="card">
+    <h2><span class="n">5</span>보관·파기와 이용자의 권리</h2>
+    <ul>
+      <li>사업자는 앱 이용자의 개인정보를 <b>서버에 보관하지 않습니다.</b></li>
+      <li>기기에 저장된 값은 앱 안의 <b>‘데이터 연결 → 초기화’</b>, 브라우저 사이트 데이터 삭제, 또는 앱 삭제로 언제든 지울 수 있습니다.</li>
+      <li>카메라·위치 권한은 휴대폰 설정에서 언제든 철회할 수 있고, 철회하면 해당 기능만 멈춥니다.</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2><span class="n">6</span>아동의 개인정보</h2>
+    <p>앱은 만 14세 미만 아동을 주 이용자로 하지 않으며, 아동의 개인정보를 수집하지 않습니다. 앱의 ‘아이들·가족 안전’ 기능은 보호자가 현장 안전을 판단하도록 돕는 참고 정보일 뿐입니다.</p>
+  </div>
+
+  <div class="card">
+    <h2><span class="n">7</span>안전 안내 (중요)</h2>
+    <div class="note">
+      <p><b>앱이 보여 주는 조석·물높이·날씨는 예보를 바탕으로 한 참고용 정보입니다.</b> 실제 바다의 물높이와 시각은 기상·지형·현장 상황에 따라 달라질 수 있습니다. 물놀이·갯벌·낚시·촬영 전에는 반드시 현장의 안전 표지와 안내 방송, 조류와 기상을 직접 확인하고, 어린이와 함께라면 보호자가 직접 살펴주세요. 이 정보에만 의존해 발생한 사고나 손해에 대해 사업자는 책임을 지지 않습니다.</p>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2><span class="n">8</span>방침의 변경과 문의</h2>
+    <p>내용이 바뀌면 이 페이지에 개정일과 함께 올리고, 중요한 변경은 앱 화면에서도 안내합니다.</p>
+    <p>
+      <b>운영</b> 픽서 로케이션 (개인사업자, 대한민국)<br>
+      <b>문의</b> <a href="mailto:ojw62647@gmail.com">ojw62647@gmail.com</a>
+    </p>
+  </div>
+
+  <footer class="doc-foot">
+    <p class="ops">물때 AR · <a href="./index.html">앱으로 돌아가기</a></p>
+    <p>조석 데이터: 국립해양조사원 조석예보(공공데이터포털) · 날씨·파고: Open-Meteo</p>
+  </footer>
+
+</div>
+</body>
+</html>

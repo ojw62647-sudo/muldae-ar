@@ -549,6 +549,34 @@ input { font-family: inherit; }
 
 .foot-note { margin: 18px 2px 0; font-size: 11px; color: var(--muted-2); line-height: 1.6; }
 
+/* ── footer: 면책 안내·개인정보처리방침 ─────────────────── */
+.app-foot {
+  margin: 16px 2px 4px;
+  padding-top: 13px;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 9px;
+}
+.foot-disc {
+  display: flex; gap: 7px;
+  font-size: 11.5px; line-height: 1.6; color: var(--muted-2);
+  word-break: keep-all;
+}
+.foot-disc b { color: var(--gold); font-weight: 700; }
+.foot-disc .fd-ico { flex: 0 0 auto; font-size: 11px; line-height: 1.7; opacity: .9; }
+.foot-links {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 7px;
+  margin: 0; font-size: 11.5px; color: var(--muted-2);
+}
+.foot-links .fl-dot { color: var(--line-2); }
+.foot-links a {
+  color: var(--sky); text-decoration: none;
+  border-bottom: 1px solid rgba(59, 169, 255, .32);
+  padding-bottom: 1px;
+}
+.foot-links a:active { color: var(--cyan); }
+.cal-foot { margin: 14px 2px 4px; }
+
 /* ── tab bar ───────────────────────────────────────── */
 .tabbar {
   position: absolute; left: 0; right: 0; bottom: 0;
