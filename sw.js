@@ -2,7 +2,7 @@
  * 앱 껍데기(index/css/js/아이콘)는 캐시해서 오프라인에서도 열리고,
  * 조석 데이터(/api/tide 중계 서버 · apis.data.go.kr)는 항상 네트워크에서 새로 받아옵니다.
  */
-var VERSION = 'tidear-v1.3.0';
+var VERSION = 'tidear-v1.3.1';
 var CORE = [
   './',
   './index.html',

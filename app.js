@@ -7,10 +7,8 @@
   'use strict';
 
   /* ─────────────────────────── 상수 ─────────────────────────── */
-  /* 데이터는 두 갈래로 받아옵니다.
-   *   1) 중계 서버(기본 `./api/tide`, Vercel Serverless Function) — API 키는 서버에만 있음
-   *   2) 중계 서버가 없는 정적 호스팅일 때만: 이 기기에 저장한 키로 data.go.kr 직접 호출(비상용)
-   * 어느 쪽도 준비되지 않으면 '데이터 연결' 설정 안내를 보여줍니다. */
+  /* 데이터는 중계 서버(기본 `./api/tide`, Vercel Serverless Function)에서 받아옵니다.
+   * API 키는 서버에만 있어 이용자 기기에는 남지 않습니다. */
   var DEFAULT_PROXY = './api/tide';
   var API_BASE = 'https://apis.data.go.kr/1192136/tideFcstHghLw/GetTideFcstHghLwApiService';
   var K_PROXY = 'tidear.proxy.v1';
@@ -305,13 +303,11 @@
   function fetchExtremesRaw(code, dk) {
     var dkNum = dk.replace(/-/g, '');
     return fetchViaProxy(code, dkNum).then(function (arr) {
-      state.dataSource = 'proxy';
       return arr;
     }).catch(function (err) {
       /* 중계 서버가 아예 없을 때만 저장된 키로 직접 시도 */
       if (!err || err.kind !== 'proxy' || !userApiKey()) throw err;
       return fetchDirect(code, dkNum).then(function (arr) {
-        state.dataSource = 'direct';
         return arr;
       });
     });
@@ -470,7 +466,6 @@
       selected: dateKey(new Date()),
       ranges: {}           /* dk -> {min,max,range,verts} */
     },
-    dataSource: null,       /* 'proxy' | 'direct' | 'error' — 데이터 연결 상태 표시용 */
     beach: { minutes: null, touched: false },
     ar: {
       dateKey: dateKey(new Date()),
@@ -546,7 +541,6 @@
   function renderTide() {
     var day = state.day;
     if (!day) return;
-    renderConnState();
     var model = day.model;
     var nowMs = state.nowMs;
     var d = keyToDate(day.dateKey);
@@ -566,8 +560,8 @@
       var noDataMsg = '이 날의 조석 자료를 받지 못했어요. 잠시 뒤 새로고침해 주세요.';
       var noDataShort = '자료 없음 · 새로고침을 눌러보세요';
       if (day.error && day.error.kind === 'proxy') {
-        noDataMsg = '중계 서버에서 조석 자료를 받지 못했어요. 달력 탭 > 데이터 연결에서 중계 서버 주소를 넣어 주세요.';
-        noDataShort = '데이터 연결이 필요해요 · 달력 탭 > 데이터 연결';
+        noDataMsg = '조석 예보를 받아오지 못했어요. 인터넷 연결을 확인하고 새로고침해 주세요.';
+        noDataShort = '조석 정보를 받아오지 못했어요 · 새로고침을 눌러보세요';
       } else if (day.error && day.error.kind === 'api') {
         noDataMsg = '조석 예보 서버가 응답하지 않았어요. 잠시 뒤 다시 시도해 주세요.';
       }
@@ -576,7 +570,6 @@
       $('eventList').innerHTML = '<div class="loading-row">' + noDataShort + '</div>';
       $('rangeVal').textContent = '—';
       setTrendPill('flat', '자료 없음');
-      renderConnState();
       setTideExtras(false);
       return;
     }
@@ -2652,9 +2645,8 @@
           toast('예보를 새로 받지 못해 이전 값을 보여드려요');
           return;
         }
-        state.dataSource = 'error';
         toast(day.error && day.error.kind === 'proxy'
-          ? '데이터 연결이 필요해요 · 달력 탭 > 데이터 연결을 확인해 주세요'
+          ? '조석 정보를 받아오지 못했어요 · 인터넷 연결을 확인해 주세요'
           : '조석 정보를 받지 못했어요. 잠시 뒤 다시 시도해 주세요.');
       }
       renderTide();
@@ -2662,74 +2654,7 @@
       updateARDateLabel();
       if (state.tab === 'ar') drawAR();
     }).catch(function () {
-      state.dataSource = 'error';
       toast('네트워크 오류 · 인터넷 연결을 확인해 주세요');
-    });
-  }
-
-  /* ══════════════════════════ 데이터 연결 설정 ══════════════════════════ */
-
-  function renderConnState() {
-    var el = $('connState');
-    if (!el) return;
-    var custom = proxyUrl() !== DEFAULT_PROXY;
-    var hasKey = !!userApiKey();
-    var txt = '확인 중…';
-    if (state.dataSource === 'proxy') txt = custom ? '중계 서버(직접 입력)' : '중계 서버 연결됨';
-    else if (state.dataSource === 'direct') txt = 'API 키로 직접 연결';
-    else if (state.dataSource === 'error') txt = '연결 실패';
-    else if (hasKey) txt = 'API 키 저장됨';
-    el.textContent = txt;
-    el.className = 'muted conn-state' +
-      (state.dataSource === 'error' ? ' is-error' : (state.dataSource ? ' is-ok' : ''));
-  }
-
-  function refreshKeyHint() {
-    var k = $('setKey');
-    if (!k) return;
-    k.placeholder = userApiKey() ? '저장됨 · 바꿀 때만 입력' : '중계 서버가 없을 때만 쓰는 키';
-  }
-
-  function bindConnSettings() {
-    var proxyInput = $('setProxy');
-    var keyInput = $('setKey');
-    var saveBtn = $('btnConnSave');
-    var clearBtn = $('btnConnClear');
-    if (!proxyInput || !keyInput || !saveBtn || !clearBtn) return;
-
-    var custom = proxyUrl();
-    proxyInput.value = custom === DEFAULT_PROXY ? '' : custom;
-    keyInput.value = '';
-    refreshKeyHint();
-    renderConnState();
-
-    saveBtn.addEventListener('click', function () {
-      var p = proxyInput.value.trim();
-      var k = keyInput.value.trim();
-      try {
-        if (p) storeSet(K_PROXY, p); else localStorage.removeItem(K_PROXY);
-        if (k) storeSet(K_APIKEY, k);
-      } catch (e) { /* 저장 공간 부족 등 무시 */ }
-      keyInput.value = '';
-      refreshKeyHint();
-      state.dataSource = null;
-      renderConnState();
-      toast('연결 설정을 저장했어요 · 최신 예보를 다시 받아오는 중…');
-      reloadDay(true);
-    });
-
-    clearBtn.addEventListener('click', function () {
-      try {
-        localStorage.removeItem(K_PROXY);
-        localStorage.removeItem(K_APIKEY);
-      } catch (e) { /* 무시 */ }
-      proxyInput.value = '';
-      keyInput.value = '';
-      refreshKeyHint();
-      state.dataSource = null;
-      renderConnState();
-      toast('저장한 연결 설정을 지웠어요');
-      reloadDay(true);
     });
   }
 
@@ -3265,7 +3190,6 @@
     bindChartTip();
     bindARDrag();
     bindARControls();
-    bindConnSettings();
     bindTideExtras();
     bindGlossary();
 
