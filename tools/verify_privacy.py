@@ -51,11 +51,13 @@ def main():
                 # ── 1) 메인 화면 하단 안내 · 링크 ──
                 page.goto(f"http://127.0.0.1:{PORT}/index.html", wait_until="load")
                 page.wait_for_timeout(900)
-                page.evaluate("""() => {
-                  const sc = document.querySelector('.view.is-active .scroll');
-                  sc.scrollTop = sc.scrollHeight;
-                }""")
-                page.wait_for_timeout(400)
+                # 데이터가 늦게 렌더되면 scrollHeight 가 커지므로 두 번 내려 확인
+                for _ in range(3):
+                    page.evaluate("""() => {
+                      const sc = document.querySelector('.view.is-active .scroll');
+                      sc.scrollTop = sc.scrollHeight;
+                    }""")
+                    page.wait_for_timeout(450)
                 info = page.evaluate("""() => {
                   const foot = document.querySelector('.app-foot');
                   const link = foot && foot.querySelector('a[href="./privacy.html"]');
@@ -73,7 +75,8 @@ def main():
                     tabTop: tr ? Math.round(tr.top) : null,
                     linkCoveredByTab: (lr && tr) ? (lr.bottom > tr.top + 1) : null,
                     sw: de.scrollWidth, cw: de.clientWidth,
-                    ssw: sc ? sc.scrollWidth : null, scw: sc ? sc.clientWidth : null
+                    ssw: sc ? sc.scrollWidth : null, scw: sc ? sc.clientWidth : null,
+                    atBottom: sc ? (sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 2) : null
                   };
                 }""")
                 shot = os.path.join(OUT, f"index-foot-{w}.png")
@@ -81,8 +84,8 @@ def main():
                 miss = [t for t in REQUIRED_TEXT if t not in info["text"]]
                 overflow = info["sw"] > info["cw"] or (info["ssw"] and info["ssw"] > info["scw"])
                 print(f"[{w}] index footer: hasFoot={info['hasFoot']} missing={miss} overflow={overflow} "
-                      f"linkCoveredByTab={info['linkCoveredByTab']} shot={shot}")
-                if not info["hasFoot"] or miss or overflow or info["linkCoveredByTab"]:
+                      f"linkCoveredByTab={info['linkCoveredByTab']} atBottom={info.get('atBottom')} shot={shot}")
+                if not info["hasFoot"] or miss or overflow or info["linkCoveredByTab"] or not info.get("atBottom"):
                     ok = False
 
                 # 링크를 실제로 눌러 이동 확인
