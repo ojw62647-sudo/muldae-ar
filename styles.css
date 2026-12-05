@@ -1057,6 +1057,8 @@ input { font-family: inherit; }
   background: linear-gradient(180deg, #0a1a30 65%, rgba(10,26,48,0));
   letter-spacing: .04em;
 }
+.region-head.is-fav { color: var(--gold); }
+.region-head.is-fav span { color: var(--gold); opacity: .7; }
 .station-row {
   display: flex; align-items: center; gap: 10px;
   width: 100%;

@@ -2935,11 +2935,30 @@
     var bShow = beachList.slice(0, q ? 60 : (geo ? 12 : 30));
     var sShow = stList.slice(0, q ? 20 : 40);
 
-    if (!bShow.length && !sShow.length) {
+    /* ⭐ 즐겨찾기 — 담아 둔 해수욕장·관측소를 검색어에 맞춰 맨 위 섹션으로 모읍니다.
+       즐겨찾기가 없으면 섹션 자체를 그리지 않아 목록이 바로 🏖️ 해수욕장부터 시작합니다. */
+    var favRows = [];
+    state.favs.forEach(function (key) {
+      if (key.indexOf('B:') === 0) {
+        var fb = BEACH_MAP[key.slice(2)];
+        if (fb && beachMatches(fb, q)) favRows.push({ kind: 'beach', o: fb });
+      } else {
+        var fs = STATION_MAP[key];
+        if (fs && stationMatches(fs, q)) favRows.push({ kind: 'station', o: fs });
+      }
+    });
+
+    if (!bShow.length && !sShow.length && !favRows.length) {
       box.innerHTML = '<div class="no-result">' + (filter ? '"' + filter + '" ' : '') + '검색 결과가 없어요</div>';
       return;
     }
     var html = '';
+    if (favRows.length) {
+      html += '<div class="region-head is-fav">⭐ 즐겨찾기 <span>' + favRows.length + '</span></div>';
+      favRows.forEach(function (r) {
+        html += r.kind === 'beach' ? beachRow(r.o, distOf(r.o)) : stationRow(r.o, distOf(r.o));
+      });
+    }
     if (bShow.length) {
       html += '<div class="region-head">🏖️ 해수욕장 <span>' + beachList.length + '</span></div>';
       bShow.forEach(function (b) { html += beachRow(b, distOf(b)); });
