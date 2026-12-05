@@ -111,7 +111,8 @@ async function handler(req, res) {
     return;
   }
 
-  const rawRows = first(q.numOfRows).trim() || '20';
+  /* TideBED 는 하루치(10분 간격 144행)를 기본으로 — 지정이 없으면 300행 */
+  const rawRows = first(q.numOfRows).trim() || (service === 'tidebed' ? '300' : '20');
   const rawPage = first(q.pageNo).trim() || '1';
   if (!NUM_RE.test(rawRows) || !NUM_RE.test(rawPage)) {
     badRequest(res, 'Invalid numOfRows/pageNo');
