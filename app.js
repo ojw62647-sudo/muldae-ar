@@ -3046,10 +3046,13 @@
     state.place = p;
     state.code = p.code || state.code;
     storeSet(K_STATION, state.code);
-    storeSet(K_PLACE, {
-      type: p.type, id: p.id || '', code: p.code || '', name: p.name,
-      lat: p.lat, lon: p.lon, sido: p.sido || '', region: p.region || ''
-    });
+    /* 내 위치(GPS) 좌표는 기기에 저장하지 않는다 — 다음에 열면 마지막 해수욕장·관측소로 */
+    if (p.type !== 'gps') {
+      storeSet(K_PLACE, {
+        type: p.type, id: p.id || '', code: p.code || '', name: p.name,
+        lat: p.lat, lon: p.lon, sido: p.sido || '', region: p.region || ''
+      });
+    }
     closeSheet();
     renderStationHeader();
     renderPlaceLoading();
