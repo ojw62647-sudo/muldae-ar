@@ -114,7 +114,12 @@ def main():
                 if m.type == "error" and "Failed to load resource" not in m.text else None)
         page.on("pageerror", lambda e: errs.append(f"pageerror: {e}"))
         page.goto(URL, wait_until="load")
-        page.wait_for_timeout(4500)
+        # 조석 데이터를 세 날짜(전날·당일·다음날) 불러오느라 몇 초 걸린다 — 데이터가 그려질 때까지 기다린다.
+        try:
+            page.wait_for_selector("#eventList .event", timeout=20000)
+        except Exception:  # noqa: BLE001
+            pass
+        page.wait_for_timeout(1500)
 
         banner = page.locator("#btnInstall").count()
         banner_text = page.get_by_text("홈 화면에 추가").count()
