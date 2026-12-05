@@ -260,6 +260,63 @@ input { font-family: inherit; }
   letter-spacing: 0.01em;
 }
 
+/* ── 내 위치 정밀 물때 · 해수욕장 검색 (주 기능) ─────── */
+.place-hero { display: flex; flex-direction: column; gap: 8px; margin: 12px 0 0; }
+
+.my-tide {
+  display: flex; align-items: center; gap: 12px;
+  width: 100%; padding: 13px 14px; border: 0; border-radius: 16px;
+  background: linear-gradient(135deg, #2f6bff 0%, #35e0d6 130%);
+  color: #04121f; text-align: left;
+  box-shadow: 0 14px 30px -14px rgba(47, 139, 255, .85);
+  transition: transform .14s ease, filter .14s;
+}
+.my-tide:active { transform: scale(.985); filter: brightness(.96); }
+.my-tide .mt-ico { font-size: 21px; line-height: 1; }
+.my-tide .mt-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.my-tide .mt-txt b { font-size: 15.5px; font-weight: 800; letter-spacing: -.02em; }
+.my-tide .mt-txt small { font-size: 11px; font-weight: 700; opacity: .72; }
+.my-tide .mt-go { margin-left: auto; font-size: 20px; font-weight: 800; opacity: .55; }
+.my-tide.is-loading { pointer-events: none; filter: saturate(.65); }
+.my-tide.is-loading .mt-txt small::after { content: ' · 위치 확인 중…'; }
+
+.place-search {
+  display: flex; align-items: center; gap: 9px;
+  width: 100%; height: 46px; padding: 0 13px;
+  border-radius: 14px; border: 1px solid var(--line);
+  background: rgba(255,255,255,.055); color: var(--text);
+  text-align: left;
+}
+.place-search > span { font-size: 14px; font-weight: 700; }
+.place-search small { margin-left: auto; font-size: 11px; color: var(--muted-2); font-weight: 600; white-space: nowrap; }
+.place-search:active { background: rgba(255,255,255,.1); }
+
+/* 현재 조위 카드 안 출처 배지 */
+.hero-src { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-top: 9px; }
+.src-badge { font-size: 10.5px; font-weight: 800; padding: 3px 8px; border-radius: 999px; white-space: nowrap; }
+.src-badge.tb { color: #04121f; background: linear-gradient(135deg, #35e0d6, #4be3a4); }
+.src-badge.fb { color: var(--gold); background: rgba(255,194,71,.12); border: 1px solid rgba(255,194,71,.3); }
+.src-badge.st { color: var(--muted); background: rgba(255,255,255,.07); border: 1px solid var(--line); }
+.src-text { font-size: 11px; color: var(--muted); font-weight: 600; }
+
+/* 검색 시트 — 해수욕장·관측소 공통 행 */
+.place-list { margin-top: 10px; overflow-y: auto; -webkit-overflow-scrolling: touch; padding-bottom: 6px; flex: 1 1 auto; min-height: 0; }
+.region-head span { color: var(--cyan); margin-left: 5px; }
+.place-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 8px; border-radius: 12px; text-align: left; cursor: pointer; }
+.place-row + .place-row { border-top: 1px solid rgba(255,255,255,.045); }
+.place-row:active { background: rgba(255,255,255,.06); }
+.place-row .pr-ico { font-size: 15px; width: 20px; text-align: center; flex: 0 0 auto; }
+.place-row .pr-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.place-row .pr-name { font-weight: 700; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.place-row .pr-sub { font-size: 11px; color: var(--muted-2); font-weight: 500; }
+.place-row .pr-dist { margin-left: auto; font-size: 11px; color: var(--muted); font-weight: 700; white-space: nowrap; }
+.place-row .pr-star { background: none; border: 0; color: rgba(255,255,255,.18); font-size: 15px; padding: 2px 4px; margin-left: auto; }
+.place-row .pr-star.is-on { color: var(--gold); }
+.place-row .pr-dist + .pr-star { margin-left: 2px; }
+.place-row.is-active { background: rgba(53,224,214,.1); box-shadow: inset 0 0 0 1px rgba(53,224,214,.3); }
+.place-row.is-active .pr-name { color: var(--cyan); }
+.more-note { padding: 8px 6px; font-size: 11.5px; color: var(--muted-2); }
+
 /* ── hero ──────────────────────────────────────────── */
 .hero {
   background:

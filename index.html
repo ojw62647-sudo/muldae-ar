@@ -38,6 +38,21 @@
 
     <div class="scroll" id="tideScroll">
       <p class="app-brand"><b>물때랑</b><span>AR 바다 물때표</span></p>
+
+      <!-- 내 위치 정밀 물때 + 전국 해수욕장 검색 (앱의 주 기능) -->
+      <div class="place-hero">
+        <button class="my-tide" id="btnMyTide" type="button">
+          <span class="mt-ico" aria-hidden="true">📍</span>
+          <span class="mt-txt"><b>내 위치 정밀 물때</b><small>이 자리 좌표로 TideBED 예측</small></span>
+          <span class="mt-go" aria-hidden="true">›</span>
+        </button>
+        <button class="place-search" id="btnPlaceSearch" type="button">
+          <svg class="ico sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
+          <span>해수욕장 · 관측소 검색</span>
+          <small>을왕리, 해운대, 인천</small>
+        </button>
+      </div>
+
       <p class="station-meta" id="stationMeta">관측소 · 국립해양조사원 조석예보</p>
 
       <!-- 섹션 순서 편집 — 낚시하는 사람은 낚시 카드를 맨 위로 올려 둘 수 있어요 -->
@@ -60,6 +75,10 @@
             </div>
             <div class="hero-value"><b id="curLevel">—</b><span class="unit">cm</span></div>
             <div class="hero-sub" id="nextEvent">조석 정보를 불러오는 중…</div>
+            <div class="hero-src" id="heroSrc" hidden>
+              <span class="src-badge" id="srcBadge">TideBED 정밀 보정</span>
+              <span class="src-text" id="srcText"></span>
+            </div>
             <div class="range-strip" aria-hidden="true">
               <div class="range-track"><div class="range-fill" id="rangeFill"></div><div class="range-knob" id="rangeKnob"></div></div>
               <div class="range-legend"><span id="rangeLow">간조 —</span><span id="rangeHigh">만조 —</span></div>
@@ -180,7 +199,7 @@
         <span class="ib-ico">↓</span>
         <span><b>홈 화면에 추가</b><small>앱처럼 전체 화면으로 열려요</small></span>
       </button>
-      <p class="foot-note">출처: 국립해양조사원 조석예보(고·저조) · 날씨·파고 Open-Meteo</p>
+      <p class="foot-note">출처: 국립해양조사원 조석예보·TideBED · 해수욕장 OpenStreetMap · 날씨·파고 Open-Meteo</p>
 
       <footer class="app-foot">
         <p class="foot-disc">
@@ -312,12 +331,12 @@
       </div>
 
       <div class="card fav-card">
-        <div class="card-head"><h2>즐겨찾는 관측소</h2><button class="link-btn" id="btnFavAdd" type="button">+ 추가</button></div>
+        <div class="card-head"><h2>즐겨찾는 바다·해수욕장</h2><button class="link-btn" id="btnFavAdd" type="button">+ 추가</button></div>
         <div class="fav-list" id="favList"></div>
-        <p class="empty-note" id="favEmpty">자주 가는 바다·낚시터 근처 관측소를 즐겨찾기에 추가해 두세요.</p>
+        <p class="empty-note" id="favEmpty">자주 가는 해수욕장·낚시터를 즐겨찾기에 추가해 두세요.</p>
       </div>
 
-      <p class="foot-note">국립해양조사원 조석예보 기준 · <button class="term" type="button" data-term="조차" aria-label="조차 뜻 보기">조차</button>는 그날 <button class="term" type="button" data-term="만조" aria-label="만조 뜻 보기">만조</button>와 <button class="term" type="button" data-term="간조" aria-label="간조 뜻 보기">간조</button>의 높이 차이예요.</p>
+      <p class="foot-note">선택한 날의 조석은 지금 고른 장소(TideBED·관측소) 기준, 달력의 월 조차는 가장 가까운 관측소 예보 기준이에요. <button class="term" type="button" data-term="조차" aria-label="조차 뜻 보기">조차</button>는 그날 <button class="term" type="button" data-term="만조" aria-label="만조 뜻 보기">만조</button>와 <button class="term" type="button" data-term="간조" aria-label="간조 뜻 보기">간조</button>의 높이 차이예요.</p>
 
       <p class="foot-links cal-foot">
         <a href="./privacy.html">개인정보처리방침</a>
@@ -346,25 +365,25 @@
   </nav>
 </div>
 
-<!-- ══════════════ 관측소 선택 시트 ══════════════ -->
-<div class="sheet" id="sheetStation" hidden>
+<!-- ══════════════ 해수욕장·관측소 찾기 시트 ══════════════ -->
+<div class="sheet" id="sheetPlace" hidden>
   <div class="sheet-backdrop" data-close="1"></div>
-  <div class="sheet-panel" role="dialog" aria-modal="true" aria-label="관측소 선택">
+  <div class="sheet-panel" role="dialog" aria-modal="true" aria-label="해수욕장·관측소 찾기">
     <div class="sheet-grab" data-close="1"></div>
     <div class="sheet-head">
-      <h2>관측소 선택</h2>
+      <h2>해수욕장 · 관측소</h2>
       <button class="sheet-close" data-close="1" type="button" aria-label="닫기">✕</button>
     </div>
     <div class="search-box">
       <svg class="ico sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
-      <input id="stationSearch" type="search" placeholder="지역·관측소 검색 (예: 태안, 부산)" autocomplete="off" enterkeyhint="search">
+      <input id="placeSearch" type="search" placeholder="해수욕장·관측소 검색 (을왕리, 해운대, 인천)" autocomplete="off" enterkeyhint="search">
     </div>
     <button class="btn-ghost" id="btnNearest" type="button">
       <svg class="ico sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="7.5" class="dash"/></svg>
-      <span id="nearestLabel">내 위치에서 가까운 관측소</span>
+      <span id="nearestLabel">내 위치에서 가까운 곳</span>
     </button>
     <div class="nearest-box" id="nearestBox" hidden></div>
-    <div class="station-list" id="stationList"></div>
+    <div class="place-list" id="placeList"></div>
   </div>
 </div>
 
@@ -392,6 +411,7 @@
 <div class="toast" id="toast" hidden></div>
 
 <script src="./stations.js"></script>
+<script src="./beaches.js"></script>
 <script src="./app.js"></script>
 </body>
 </html>

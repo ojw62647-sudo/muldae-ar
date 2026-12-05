@@ -18,6 +18,9 @@
   var M_PER_DEG = Math.PI / 180;
 
   var K_STATION = 'tidear.station.v1';
+  var K_PLACE = 'tidear.place.v1';
+  var K_TB = 'tidear.tb.v1';            /* TideBED 예측 캐시(고·저조 + 기준항) */
+  var K_TBPOINT = 'tidear.tbpoint.v1';  /* 좌표 보정 기억 — 해변→가까운 해상 좌표 */
   var K_FAVS = 'tidear.favs.v1';
   var K_SETTINGS = 'tidear.settings.v1';
   var K_CACHE = 'tidear.cache.v1';
@@ -26,6 +29,11 @@
   var STATION_MAP = {};
   (window.STATIONS || []).forEach(function (s) { STATION_MAP[s.code] = s; });
   var REGIONS = window.STATION_REGIONS || [];
+
+  /* ── 전국 해수욕장 (beaches.js) ─────────────────────────────── */
+  var BEACHES = window.BEACHES || [];
+  var BEACH_MAP = {};
+  BEACHES.forEach(function (b) { BEACH_MAP[b.id] = b; });
 
   /* ─────────────────────────── 도우미 ─────────────────────────── */
   function $(id) { return document.getElementById(id); }
@@ -57,6 +65,30 @@
   }
   function dayName(d) { return ['일', '월', '화', '수', '목', '금', '토'][d.getDay()]; }
   function fmtMD(d) { return (d.getMonth() + 1) + '월 ' + d.getDate() + '일'; }
+
+  /* 검색용 한글 정규화 — 공백·기호를 지우고, 자음만 입력해도 찾아지게(초성) */
+  var CHOSUNG = ['ㄱ', 'ㄲ', 'ㄴ', 'ㄷ', 'ㄸ', 'ㄹ', 'ㅁ', 'ㅂ', 'ㅃ', 'ㅅ', 'ㅆ', 'ㅇ',
+    'ㅈ', 'ㅉ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ'];
+  function normKo(s) {
+    return String(s || '').toLowerCase().replace(/[\s·._\-()]/g, '');
+  }
+  function chosungOf(s) {
+    var out = '';
+    for (var i = 0; i < s.length; i++) {
+      var c = s.charCodeAt(i);
+      if (c >= 0xAC00 && c <= 0xD7A3) out += CHOSUNG[Math.floor((c - 0xAC00) / 588)];
+      else out += s.charAt(i);
+    }
+    return out;
+  }
+  var JAMO_RE = /^[ㄱ-ㅎ]+$/;
+  function koMatch(hay, q) {
+    if (!q) return true;
+    var h = normKo(hay);
+    if (h.indexOf(q) >= 0) return true;
+    if (JAMO_RE.test(q)) return chosungOf(h).indexOf(q) >= 0;
+    return false;
+  }
 
   /* ══════════════════════════ 용어 설명(글로서리) ══════════════════════════
    * 낚시·갯벌을 처음 찾는 사람이 모르는 말(초날물, 사리, 물참 등)을
@@ -424,6 +456,283 @@
     });
   }
 
+  /* ══════════════════════════ TideBED 정밀 조위 ══════════════════════════
+   * 국립해양조사원 TideBED(임의 좌표 1분 예측 조위)를 중계 서버로 불러
+   * 10분 간격 곡선에서 만조·간조를 뽑아 그대로 기존 조석 모델로 씁니다.
+   * · 해변 좌표가 육지라 응답을 거부(resultCode 10)하면 2~4km 바다쪽
+   *   좌표를 한 번 탐색해 가장 가까운 성공 지점을 기억합니다.
+   * · 그래도 안 되는 지역(동해 일부)은 가까운 관측소 예보로 자동 대체합니다. */
+
+  var tbStoreCache = null, tbStoreDirty = false;
+  function tbStore() {
+    if (tbStoreCache) return tbStoreCache;
+    tbStoreCache = storeGet(K_TB, {});
+    if (!tbStoreCache || typeof tbStoreCache !== 'object') tbStoreCache = {};
+    return tbStoreCache;
+  }
+  function tbSave() {
+    if (!tbStoreDirty) return;
+    var s = tbStore();
+    var keys = Object.keys(s);
+    if (keys.length > 120) {
+      keys.sort(function (a, b) { return (s[a].t || 0) - (s[b].t || 0); });
+      for (var i = 0; i < keys.length - 100; i++) delete s[keys[i]];
+    }
+    storeSet(K_TB, s);
+    tbStoreDirty = false;
+  }
+
+  /* 좌표(약 1km 격자)별로 ‘어느 방향으로 살짝 옮기면 되는지’ 기억 */
+  var tbPointMem = null;
+  function tbPointStore() {
+    if (tbPointMem) return tbPointMem;
+    tbPointMem = storeGet(K_TBPOINT, {});
+    if (!tbPointMem || typeof tbPointMem !== 'object') tbPointMem = {};
+    return tbPointMem;
+  }
+  function tbCell(lat, lon) { return lat.toFixed(2) + ',' + lon.toFixed(2); }
+  function tbPointSave(lat, lon, rec) {
+    var s = tbPointStore();
+    s[tbCell(lat, lon)] = rec;
+    storeSet(K_TBPOINT, s);
+  }
+  function tbPointGet(lat, lon) {
+    var r = tbPointStore()[tbCell(lat, lon)];
+    if (!r) return null;
+    if (r.day && r.day !== dateKey(new Date())) return null;   /* 하루 지나면 다시 확인 */
+    return r;
+  }
+
+  /* 중계 서버 → TideBED 한 지점·하루 */
+  function fetchTidebed(lat, lon, dk, min, numRows) {
+    var qs = 'service=tidebed' +
+      '&lat=' + lat.toFixed(5) + '&lot=' + lon.toFixed(5) +
+      '&reqDate=' + dk.replace(/-/g, '') +
+      '&min=' + (min || 10) +
+      '&numOfRows=' + (numRows || 300) + '&pageNo=1';
+    return httpJSON(withQuery(proxyUrl(), qs), 14000).then(function (j) {
+      var code = (j && j.header) ? String(j.header.resultCode) : '';
+      if (code !== '00') {
+        var e = apiError(j && j.header ? (j.header.resultMsg || 'TideBED 오류') : 'TideBED 응답 오류', 'tidebed');
+        e.code = code;
+        throw e;
+      }
+      var items = (j.body && j.body.items) ? j.body.items.item : null;
+      if (!items) { var e1 = apiError('TideBED 자료 없음', 'tidebed'); e1.code = 'EMPTY'; throw e1; }
+      if (!Array.isArray(items)) items = [items];
+      var samples = [], meta = null;
+      for (var i = 0; i < items.length; i++) {
+        var it = items[i] || {};
+        var t = parseDT(it.slctdDt);
+        var h = parseFloat(it.slctdHgt);
+        if (!t || isNaN(h)) continue;
+        samples.push({ t: t.getTime(), h: h });
+        if (!meta) {
+          meta = {
+            ref: it.obsvtrNm || '',
+            josi: it.josi || '',
+            jogo: parseFloat(it.jogo),
+            msl: parseFloat(it.msl),
+            refLat: it.lat, refLon: it.lot
+          };
+        }
+      }
+      if (!samples.length) { var e2 = apiError('TideBED 자료 없음', 'tidebed'); e2.code = 'EMPTY'; throw e2; }
+      samples.sort(function (a, b) { return a.t - b.t; });
+      return { samples: samples, meta: meta };
+    }).catch(function (err) {
+      if (err && err.kind) throw err;
+      /* 중계 서버 502 → upstreamStatus 를 담아 전달(구독/권한 문제 구분용) */
+      var e3 = apiError('TideBED 응답 오류', 'tidebed', err);
+      e3.status = err && err.status;
+      throw e3;
+    });
+  }
+
+  /* 10분 샘플 → 만조·간조
+   * 1cm 단위로 반올림된 값에서 생기는 잔물결(26→27→26)을 걸러내려고
+   * 3점 평균으로 부드럽게 한 뒤, 뚜렷한(prominence) 극값만 남깁니다. */
+  function extremaFromSamples(samples) {
+    var n = samples.length;
+    if (n < 3) return [];
+    var sm = [];
+    for (var i = 0; i < n; i++) {
+      var a = samples[Math.max(0, i - 1)], b = samples[i], c = samples[Math.min(n - 1, i + 1)];
+      sm.push((a.h + 2 * b.h + c.h) / 4);
+    }
+    var lo = Math.min.apply(null, sm), hi = Math.max.apply(null, sm);
+    var minProm = Math.max(2.5, (hi - lo) * 0.06);
+    var cand = [];
+    for (var j = 1; j < n - 1; j++) {
+      var h = sm[j];
+      var isMax = h > sm[j - 1] && h >= sm[j + 1];
+      var isMin = h < sm[j - 1] && h <= sm[j + 1];
+      if (!isMax && !isMin) continue;
+      /* prominence: 더 높은(낮은) 지형을 만날 때까지의 안부(saddle) 중 얕은 쪽 */
+      var colL = h, colR = h, l, r;
+      for (l = j - 1; l >= 0; l--) {
+        if (isMax ? sm[l] > h : sm[l] < h) break;
+        colL = isMax ? Math.min(colL, sm[l]) : Math.max(colL, sm[l]);
+      }
+      for (r = j + 1; r < n; r++) {
+        if (isMax ? sm[r] > h : sm[r] < h) break;
+        colR = isMax ? Math.min(colR, sm[r]) : Math.max(colR, sm[r]);
+      }
+      var prom = isMax ? (h - Math.max(colL, colR)) : (Math.min(colL, colR) - h);
+      if (!isFinite(prom) || prom < minProm) continue;
+      cand.push({ i: j, kind: isMax ? 'high' : 'low', h: h, prom: prom });
+    }
+    /* 같은 종류가 2시간 안에 겹치면 더 뚜렷한 쪽만 남김 */
+    var keep = [];
+    for (var k = 0; k < cand.length; k++) {
+      var e = cand[k];
+      var last = keep[keep.length - 1];
+      if (last && last.kind === e.kind && samples[e.i].t - samples[last.i].t < 2 * 3600000) {
+        if (e.prom > last.prom) keep[keep.length - 1] = e;
+        continue;
+      }
+      keep.push(e);
+    }
+    /* 포물선으로 시각·높이 미세 보정 */
+    return keep.map(function (e) {
+      var i2 = e.i;
+      var denom = sm[i2 - 1] - 2 * sm[i2] + sm[i2 + 1];
+      var t = samples[i2].t, hh = e.h;
+      if (Math.abs(denom) > 1e-6) {
+        var off = clamp(0.5 * (sm[i2 - 1] - sm[i2 + 1]) / denom, -0.5, 0.5);
+        var dt = (samples[i2].t - samples[i2 - 1].t) || (samples[i2 + 1].t - samples[i2].t);
+        t = samples[i2].t + off * dt;
+        hh = e.h - 0.25 * (sm[i2 - 1] - sm[i2 + 1]) * off;
+      }
+      return { t: Math.round(t), h: hh, kind: e.kind, se: e.kind === 'high' ? '1' : '2', src: 'tidebed' };
+    });
+  }
+
+  /* 여러 날 샘플을 이어 붙여 한 모델로 — 3일치(전날·당일·다음날) */
+  function tidebedSeries(lat, lon, dk, force) {
+    var cacheKey = 'p' + lat.toFixed(3) + ',' + lon.toFixed(3) + '|' + dk;
+    var store = tbStore();
+    var hit = store[cacheKey];
+    var todayK = dateKey(new Date());
+    var ttl = dk < todayK ? 1000 * 60 * 60 * 24 * 20
+      : (dk === todayK ? 1000 * 60 * 20 : 1000 * 60 * 60 * 24 * 7);
+    if (!force && hit && hit.x && (Date.now() - (hit.t || 0) < ttl)) {
+      return Promise.resolve({ extremes: hit.x, meta: hit.m });
+    }
+
+    var base = keyToDate(dk);
+    var days = [dateKey(new Date(base.getTime() - DAY_MS)), dk, dateKey(new Date(base.getTime() + DAY_MS))];
+    return Promise.all(days.map(function (d, i) {
+      return fetchTidebed(lat, lon, d, 10, 300).then(function (r) { return r; })
+        .catch(function (err) { return (i === 1) ? err : []; });
+    })).then(function (res) {
+      if (res[1] instanceof Error) throw res[1];
+      var samples = [];
+      var meta = null;
+      for (var i = 0; i < res.length; i++) {
+        if (!res[i] || !res[i].samples) continue;
+        samples = samples.concat(res[i].samples);
+        if (!meta && res[i].meta) meta = res[i].meta;
+      }
+      samples.sort(function (a, b) { return a.t - b.t; });
+      var ex = extremaFromSamples(samples);
+      if (!ex.length) {
+        var e = apiError('TideBED 곡선을 읽지 못했어요', 'tidebed');
+        e.code = 'NOEXT'; throw e;
+      }
+      store[cacheKey] = { t: Date.now(), x: ex, m: meta };
+      tbStoreDirty = true; tbSave();
+      return { extremes: ex, meta: meta };
+    });
+  }
+
+  /* 이 좌표에서 TideBED가 되는지 (60분 간격 두 시간분만 확인) */
+  function tbTry(lat, lon, dk) {
+    return fetchTidebed(lat, lon, dk, 60, 24).then(function () { return true; })
+      .catch(function () { return false; });
+  }
+
+  var TB_OFFSETS = [[1, 0], [-1, 0], [0, 1], [0, -1],
+    [0.707, 0.707], [0.707, -0.707], [-0.707, 0.707], [-0.707, -0.707]];
+
+  /* 해변 좌표 → TideBED가 응답하는 가장 가까운 좌표 찾기 */
+  function resolveTbPoint(p, dk) {
+    var memo = tbPointGet(p.lat, p.lon);
+    if (memo) {
+      if (memo.none) return Promise.resolve(null);
+      return Promise.resolve({ lat: p.lat + memo.dx, lon: p.lon + memo.dy, dx: memo.dx, dy: memo.dy });
+    }
+    return tbTry(p.lat, p.lon, dk).then(function (ok) {
+      if (ok) {
+        tbPointSave(p.lat, p.lon, { dx: 0, dy: 0, day: dateKey(new Date()) });
+        return { lat: p.lat, lon: p.lon, dx: 0, dy: 0 };
+      }
+      return probeRing(p, dk, 0.02).then(function (found) {
+        if (found) return found;
+        return probeRing(p, dk, 0.04);
+      }).then(function (found) {
+        if (found) {
+          tbPointSave(p.lat, p.lon, { dx: found.dx, dy: found.dy, day: dateKey(new Date()) });
+          return found;
+        }
+        tbPointSave(p.lat, p.lon, { none: 1, day: dateKey(new Date()) });
+        return null;
+      });
+    });
+  }
+
+  function probeRing(p, dk, r) {
+    return Promise.all(TB_OFFSETS.map(function (d) {
+      var la = p.lat + r * d[0], lo = p.lon + r * d[1];
+      return tbTry(la, lo, dk).then(function (ok) { return ok ? { lat: la, lon: lo, dx: r * d[0], dy: r * d[1] } : null; });
+    })).then(function (list) {
+      var found = list.filter(function (x) { return !!x; });
+      if (!found.length) return null;
+      /* 제일 가까운(이동이 작은) 후보 */
+      found.sort(function (a, b) { return (a.dx * a.dx + a.dy * a.dy) - (b.dx * b.dx + b.dy * b.dy); });
+      return found[0];
+    });
+  }
+
+  /* 장소(place) 한 날의 TideBED 모델 — 미지원이면 null */
+  function tidebedDay(p, dk, force) {
+    return resolveTbPoint(p, dk).then(function (pt) {
+      if (!pt) return null;
+      return tidebedSeries(pt.lat, pt.lon, dk, force).then(function (res) {
+        var base = keyToDate(dk);
+        var dayStart = base.getTime(), dayEnd = dayStart + DAY_MS;
+        var dayEx = res.extremes.filter(function (x) { return x.t >= dayStart && x.t < dayEnd; });
+        return {
+          dateKey: dk,
+          extremes: dayEx,
+          model: makeModel(res.extremes),
+          error: null,
+          source: 'tidebed',
+          meta: res.meta || {},
+          point: pt
+        };
+      });
+    }).catch(function (err) {
+      if (err && err.kind === 'tidebed') return null;   /* 관측소 예보로 대체 */
+      throw err;
+    });
+  }
+
+  /* 지금 장소의 하루치 — TideBED → 실패하면 가장 가까운 관측소 */
+  function loadDayForPlace(dk, force) {
+    var p = state.place;
+    if (!p) return loadDay(state.code, dk, force);
+    if (p.type === 'station') {
+      return loadDay(p.code, dk, force).then(function (d) { d.source = 'station'; d.place = p; return d; });
+    }
+    return tidebedDay(p, dk, force).then(function (day) {
+      if (day) return day;
+      return loadDay(p.code, dk, force).then(function (d) { d.source = 'fallback'; d.place = p; return d; });
+    }).catch(function () {
+      return loadDay(p.code, dk, force).then(function (d) { d.source = 'fallback'; d.place = p; return d; });
+    });
+  }
+
   /* ─────────────────────────── 달 위상 (사리·조금) ─────────────────────────── */
   function moonAge(d) {
     var SYN = 29.530588853;
@@ -454,8 +763,28 @@
   }
 
   /* ─────────────────────────── 앱 상태 ─────────────────────────── */
+  /* place: 지금 보고 있는 곳 — 관측소(station) / 해수욕장(beach) / 내 위치(gps) */
+  function stationPlace(code) {
+    var s = STATION_MAP[code];
+    if (!s) return null;
+    return { type: 'station', name: s.name, code: s.code, lat: s.lat, lon: s.lon, region: s.region, alias: s.alias || '' };
+  }
+  function beachPlace(b) {
+    return { type: 'beach', id: b.id, name: b.name, code: b.obs, lat: b.lat, lon: b.lon,
+      region: b.region, sido: b.sido };
+  }
+  function initPlace() {
+    var saved = storeGet(K_PLACE, null);
+    if (saved && saved.type === 'beach' && BEACH_MAP[saved.id]) return beachPlace(BEACH_MAP[saved.id]);
+    if (saved && saved.type === 'station' && STATION_MAP[saved.code]) return stationPlace(saved.code);
+    var code = storeGet(K_STATION, 'DT_0001');
+    if (STATION_MAP[code]) return stationPlace(code);
+    return STATION_MAP['DT_0001'] ? stationPlace('DT_0001') : stationPlace((window.STATIONS || [])[0].code);
+  }
+
   var state = {
     code: storeGet(K_STATION, 'DT_0001'),
+    place: null,
     tab: 'tide',
     day: null,             /* {dateKey, extremes, model, error} */
     nowMs: Date.now(),
@@ -489,12 +818,26 @@
     }
   };
   if (!STATION_MAP[state.code]) state.code = (window.STATIONS && window.STATIONS[0]) ? window.STATIONS[0].code : 'DT_0001';
+  state.place = initPlace();
+  if (state.place.code) state.code = state.place.code;
   if (!Array.isArray(state.favs)) state.favs = [];
   if (!state.settings || typeof state.settings.eye !== 'number') state.settings = { eye: 1.6, dist: 30 };
   if (!state.settings.dist) state.settings.dist = 30;
   if (typeof state.settings.hours !== 'boolean') state.settings.hours = true;
 
   var station = function () { return STATION_MAP[state.code]; };
+
+  function placeKey(p) {
+    p = p || state.place;
+    if (!p) return '';
+    if (p.type === 'beach') return 'B:' + p.id;
+    if (p.type === 'station') return p.code;
+    return '';   /* 내 위치(GPS)는 즐겨찾기 대상이 아님 */
+  }
+  function isFav(p) {
+    var k = placeKey(p);
+    return !!k && state.favs.indexOf(k) >= 0;
+  }
 
   /* ─────────────────────────── 화면 전환 ─────────────────────────── */
   function setTab(tab) {
@@ -528,14 +871,68 @@
   /* ══════════════════════════ 1. 지역 물때 ══════════════════════════ */
 
   function renderStationHeader() {
-    var s = station();
-    $('stationName').textContent = s ? s.name : '관측소';
-    $('arStationName').textContent = s ? s.name : '관측소';
-    $('stationMeta').textContent = (s ? s.region + ' · ' : '') + '국립해양조사원 조석예보';
-    $('calStationMeta').textContent = (s ? s.name : '') + ' 기준 · 국립해양조사원 조석예보';
-    var on = state.favs.indexOf(state.code) >= 0;
+    var p = state.place || stationPlace(state.code);
+    $('stationName').textContent = p ? p.name : '관측소';
+    $('arStationName').textContent = p ? p.name : '관측소';
+    var meta;
+    if (p && p.type === 'beach') meta = (p.sido ? p.sido + ' · ' : '') + '해수욕장 · TideBED 정밀 예측';
+    else if (p && p.type === 'gps') meta = '내 위치 좌표 · TideBED 정밀 예측';
+    else {
+      var s = STATION_MAP[p ? p.code : ''];
+      meta = (s ? s.region + ' · ' : '') + '국립해양조사원 조석예보';
+    }
+    $('stationMeta').textContent = meta;
+    $('calStationMeta').textContent = (p ? p.name : '') + ' 기준 · ' +
+      (p && p.type === 'station' ? '국립해양조사원 조석예보' : 'TideBED 정밀 예측');
+    var on = isFav(p);
     $('btnFav').classList.toggle('is-on', on);
     $('btnFavCal').classList.toggle('is-on', on);
+  }
+
+  /* 현재 조위 카드의 출처 배지 — TideBED 정밀 보정 / 가까운 관측소 대체 */
+  function renderSource(day) {
+    var box = $('heroSrc'), badge = $('srcBadge'), text = $('srcText');
+    if (!box || !badge || !text) return;
+    var src = day && day.source;
+    if (!src || src === 'station') {
+      if (src === 'station') {
+        box.hidden = false;
+        badge.textContent = '📡 관측소 예보';
+        badge.className = 'src-badge st';
+        text.textContent = '국립해양조사원 조석예보(고·저조)';
+      } else {
+        box.hidden = true;
+      }
+      return;
+    }
+    box.hidden = false;
+    if (src === 'tidebed') {
+      var m = day.meta || {};
+      var parts = [];
+      if (m.ref) parts.push(m.ref + ' 기준');
+      if (m.josi) parts.push('조시차 ' + (/^[+-]?$/.test(String(m.josi).trim()) ? '0분' : String(m.josi).trim()));
+      if (isFinite(m.jogo)) parts.push('조고비 ' + Number(m.jogo).toFixed(3));
+      if (day.point && (Math.abs(day.point.dx) + Math.abs(day.point.dy) > 0)) parts.push('인근 해상 좌표');
+      badge.textContent = 'TideBED 정밀 보정';
+      badge.className = 'src-badge tb';
+      text.textContent = parts.join(' · ');
+      var p = day.place || state.place;
+      if (p) {
+        $('stationMeta').textContent = (p.sido ? p.sido + ' · ' : '') +
+          (p.type === 'beach' ? '해수욕장 · ' : '') + 'TideBED 정밀 예측';
+      }
+    } else {
+      badge.textContent = '📡 가까운 관측소 기준';
+      badge.className = 'src-badge fb';
+      var pp = day.place || state.place;
+      var st = STATION_MAP[pp && pp.code];
+      text.textContent = (st ? st.name + ' 관측소 예보' : '관측소 예보') +
+        ' · 이 지역은 TideBED 미지원';
+      if (pp) {
+        $('stationMeta').textContent = (pp.sido ? pp.sido + ' · ' : '') +
+          (pp.type === 'beach' ? '해수욕장 · ' : '') + (st ? st.name + ' 관측소 기준' : '관측소 기준');
+      }
+    }
   }
 
   function renderTide() {
@@ -544,6 +941,7 @@
     var model = day.model;
     var nowMs = state.nowMs;
     var d = keyToDate(day.dateKey);
+    renderSource(day);
     var isToday = day.dateKey === dateKey(new Date(nowMs));
 
     $('curveDate').textContent = fmtMD(d) + ' (' + dayName(d) + ')';
@@ -574,11 +972,17 @@
       return;
     }
 
-    /* 오늘의 최고/최저 */
-    var highs = day.extremes.filter(function (e) { return e.kind === 'high'; });
-    var lows = day.extremes.filter(function (e) { return e.kind === 'low'; });
+    /* 오늘의 최고/최저 — 고·저조 목록뿐 아니라 그날 곡선 전체에서 계산
+       (하루에 만조가 한 번뿐인 동해처럼 자정 무렵 수위가 목록 밖으로 이어지는 경우 보정) */
     var maxH = Math.max.apply(null, day.extremes.map(function (e) { return e.h; }));
     var minH = Math.min.apply(null, day.extremes.map(function (e) { return e.h; }));
+    var d0 = d.getTime();
+    for (var sm = 0; sm < DAY_MS; sm += 5 * 60000) {
+      var hv = model.heightAt(d0 + sm);
+      if (hv === null || hv === undefined) continue;
+      if (hv > maxH) maxH = hv;
+      if (hv < minH) minH = hv;
+    }
     var range = maxH - minH;
     $('rangeVal').textContent = Math.round(range);
     $('rangeLow').innerHTML = term('간조') + ' ' + Math.round(minH) + 'cm';
@@ -1201,21 +1605,23 @@
     if (list) list.innerHTML = html || '<div class="loading-row">오늘은 낚시 시간대가 없어요</div>';
 
     drawFishTimeline(wins, dayStart, nowMs);
-    loadMarine(state.code, false);
+    loadMarine(false);
   }
 
-  function loadMarine(code, force) {
-    var s = STATION_MAP[code];
-    if (!s) return;
+  function loadMarine(force) {
+    var p = state.place;
+    if (!p) return;
+    var key = p.lat.toFixed(3) + ',' + p.lon.toFixed(3);
     var now = Date.now();
-    if (!force && wxCache.code === code && wxCache.data && (now - wxCache.t) < WX_TTL) return;
-    if (!force && wxCache.code === code && wxCache.loading) return;
-    wxCache.data = wxCache.code === code ? wxCache.data : null;
-    wxCache.code = code;
+    if (!force && wxCache.code === key && wxCache.data && (now - wxCache.t) < WX_TTL) return;
+    if (!force && wxCache.code === key && wxCache.loading) return;
+    wxCache.data = wxCache.code === key ? wxCache.data : null;
+    wxCache.code = key;
+    wxCache.name = p.name;
     wxCache.loading = true;
     wxCache.failed = false;
     renderWeather();
-    var base = '?latitude=' + s.lat + '&longitude=' + s.lon + '&timezone=Asia%2FSeoul';
+    var base = '?latitude=' + p.lat + '&longitude=' + p.lon + '&timezone=Asia%2FSeoul';
     var p1 = httpJSON('https://api.open-meteo.com/v1/forecast' + base +
       '&current=temperature_2m,wind_speed_10m,wind_direction_10m,weather_code&wind_speed_unit=ms', 9000);
     var p2 = httpJSON('https://marine-api.open-meteo.com/v1/marine' + base + '&current=wave_height', 9000);
@@ -1223,7 +1629,7 @@
       p1.catch(function () { return null; }),
       p2.catch(function () { return null; })
     ]).then(function (res) {
-      if (wxCache.code !== code) return;
+      if (wxCache.code !== key) return;
       var f = res[0], m = res[1];
       var c = (f && f.current) ? f.current : null;
       var wave = (m && m.current && typeof m.current.wave_height === 'number') ? m.current.wave_height : null;
@@ -1248,9 +1654,8 @@
 
   function renderWeather() {
     var d = wxCache.data;
-    var s = STATION_MAP[wxCache.code];
     var meta = $('wxMeta');
-    if (meta) meta.textContent = (s ? s.name + ' · ' : '') + (wxCache.loading ? '불러오는 중' : '실시간');
+    if (meta) meta.textContent = (wxCache.name ? wxCache.name + ' · ' : '') + (wxCache.loading ? '불러오는 중' : '실시간');
     var tEl = $('wxTemp'), skyEl = $('wxSky'), wEl = $('wxWind'), dEl = $('wxWindDir');
     var vEl = $('wxWave'), nEl = $('wxWaveNote'), arrow = $('wxArrow');
     var busy = wxCache.loading ? '불러오는 중' : '정보 없음';
@@ -1628,7 +2033,7 @@
       return;
     }
     state.ar.day = null;
-    loadDay(state.code, dk).then(function (d) {
+    loadDayForPlace(dk).then(function (d) {
       if (state.ar.dateKey !== dk) return;
       state.ar.day = d;
       drawAR();
@@ -2469,7 +2874,7 @@
     var miniSvg = $('dayChart');
     while (miniSvg.firstChild) miniSvg.removeChild(miniSvg.firstChild);
 
-    loadDay(state.code, dk).then(function (day) {
+    loadDayForPlace(dk).then(function (day) {
       if (seq !== dayLoadSeq) return;
       if (!day.extremes.length) {
         $('dayRange').textContent = '자료 없음';
@@ -2503,108 +2908,224 @@
 
   var geoPos = null;
 
-  function renderStationList(filter) {
-    var box = $('stationList');
-    var q = (filter || '').trim().toLowerCase();
-    var list = (window.STATIONS || []).filter(function (s) {
-      if (!q) return true;
-      return (s.name + ' ' + s.region + ' ' + (s.alias || '')).toLowerCase().indexOf(q) >= 0;
-    });
+  /* ── 검색: 해수욕장 + 관측소 ───────────────────────────────── */
+  function beachMatches(b, q) {
+    if (!q) return true;
+    return koMatch(b.name, q) || koMatch(b.region, q) || koMatch(b.sido, q) ||
+      koMatch(b.name.replace(/(해수욕장|해변)$/, ''), q);
+  }
+  function stationMatches(s, q) {
+    if (!q) return true;
+    return koMatch(s.name + (s.alias || ''), q) || koMatch(s.region, q) || koMatch(s.alias, q);
+  }
+  function fmtDist(d) { return (d < 10 ? d.toFixed(1) : Math.round(d)) + ' km'; }
 
-    if (geoPos) {
-      list = list.slice().sort(function (a, b) {
-        return haversine(geoPos, a) - haversine(geoPos, b);
-      });
+  function renderPlaceList(filter) {
+    var box = $('placeList');
+    if (!box) return;
+    var q = normKo(filter);
+    var geo = geoPos;
+    var beachList = BEACHES.filter(function (b) { return beachMatches(b, q); });
+    var stList = (window.STATIONS || []).filter(function (s) { return stationMatches(s, q); });
+    function distOf(o) { return geo ? haversine(geo, o) : null; }
+    if (geo) {
+      beachList = beachList.slice().sort(function (a, b) { return distOf(a) - distOf(b); });
+      stList = stList.slice().sort(function (a, b) { return distOf(a) - distOf(b); });
     }
+    var bShow = beachList.slice(0, q ? 60 : (geo ? 12 : 30));
+    var sShow = stList.slice(0, q ? 20 : 40);
 
-    if (!list.length) {
-      box.innerHTML = '<div class="no-result">검색 결과가 없어요</div>';
+    if (!bShow.length && !sShow.length) {
+      box.innerHTML = '<div class="no-result">' + (filter ? '"' + filter + '" ' : '') + '검색 결과가 없어요</div>';
       return;
     }
-
     var html = '';
-    if (geoPos) {
-      html += '<div class="region-head">가까운 순</div>';
-      list.forEach(function (s) {
-        html += stationRow(s, haversine(geoPos, s));
-      });
-    } else {
-      REGIONS.forEach(function (rg) {
-        var group = list.filter(function (s) { return s.region === rg; });
-        if (!group.length) return;
-        html += '<div class="region-head">' + rg + '</div>';
-        group.forEach(function (s) { html += stationRow(s, null); });
-      });
+    if (bShow.length) {
+      html += '<div class="region-head">🏖️ 해수욕장 <span>' + beachList.length + '</span></div>';
+      bShow.forEach(function (b) { html += beachRow(b, distOf(b)); });
+      if (beachList.length > bShow.length) {
+        html += '<div class="more-note">해수욕장 ' + beachList.length + '곳 · 검색어를 넣으면 더 좁혀져요</div>';
+      }
+    }
+    if (sShow.length) {
+      html += '<div class="region-head">📡 관측소 <span>' + stList.length + '</span></div>';
+      sShow.forEach(function (s) { html += stationRow(s, distOf(s)); });
     }
     box.innerHTML = html;
 
-    var rows = box.querySelectorAll('.station-row');
+    var rows = box.querySelectorAll('.place-row');
     for (var i = 0; i < rows.length; i++) {
       rows[i].addEventListener('click', function (ev) {
-        selectStation(ev.currentTarget.getAttribute('data-code'));
+        var el = ev.currentTarget;
+        if (el.getAttribute('data-kind') === 'beach') selectBeach(el.getAttribute('data-id'));
+        else selectStation(el.getAttribute('data-code'));
       });
     }
+    var stars = box.querySelectorAll('[data-fav]');
+    for (var k = 0; k < stars.length; k++) {
+      stars[k].addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        toggleFav(ev.currentTarget.getAttribute('data-fav'));
+      });
+    }
+  }
+
+  function beachRow(b, dist) {
+    var key = 'B:' + b.id;
+    var on = state.place && state.place.type === 'beach' && state.place.id === b.id;
+    var fav = state.favs.indexOf(key) >= 0;
+    return '<div class="place-row' + (on ? ' is-active' : '') + '" data-kind="beach" data-id="' + b.id + '">' +
+      '<span class="pr-ico" aria-hidden="true">🏖️</span>' +
+      '<span class="pr-main"><span class="pr-name">' + b.name + '</span>' +
+      '<span class="pr-sub">' + (b.sido ? b.sido + ' · ' : '') + b.region + '</span></span>' +
+      (dist !== null && dist !== undefined ? '<span class="pr-dist">' + fmtDist(dist) + '</span>' : '') +
+      '<button class="pr-star' + (fav ? ' is-on' : '') + '" type="button" data-fav="' + key + '" aria-label="' + b.name + ' 즐겨찾기">★</button>' +
+      '</div>';
   }
 
   function stationRow(s, dist) {
     var fav = state.favs.indexOf(s.code) >= 0;
-    return '<button class="station-row' + (s.code === state.code ? ' is-active' : '') + '" data-code="' + s.code + '">' +
-      '<span class="sr-star" style="' + (fav ? '' : 'visibility:hidden') + '">★</span>' +
-      '<span><span class="sr-name">' + s.name + '</span><br><span class="sr-alias">' + (s.alias || s.region) + '</span></span>' +
-      (dist !== null && dist !== undefined ? '<span class="sr-dist">' + (dist < 10 ? dist.toFixed(1) : Math.round(dist)) + ' km</span>' : '') +
-      '</button>';
+    var on = state.place && state.place.type === 'station' && state.place.code === s.code;
+    return '<div class="place-row' + (on ? ' is-active' : '') + '" data-kind="station" data-code="' + s.code + '">' +
+      '<span class="pr-ico" aria-hidden="true">📡</span>' +
+      '<span class="pr-main"><span class="pr-name">' + s.name + '</span>' +
+      '<span class="pr-sub">' + (s.alias || s.region) + ' · ' + s.region + '</span></span>' +
+      (dist !== null && dist !== undefined ? '<span class="pr-dist">' + fmtDist(dist) + '</span>' : '') +
+      '<button class="pr-star' + (fav ? ' is-on' : '') + '" type="button" data-fav="' + s.code + '" aria-label="' + s.name + ' 즐겨찾기">★</button>' +
+      '</div>';
   }
 
   function openSheet() {
-    $('sheetStation').hidden = false;
-    renderStationList('');
-    $('stationSearch').value = '';
-    setTimeout(function () { $('stationSearch').focus(); }, 120);
+    var sheet = $('sheetPlace');
+    if (!sheet) return;
+    sheet.hidden = false;
+    if ($('placeSearch')) $('placeSearch').value = '';
+    renderPlaceList('');
+    setTimeout(function () { if ($('placeSearch')) $('placeSearch').focus(); }, 150);
   }
-  function closeSheet() { $('sheetStation').hidden = true; }
+  function closeSheet() { if ($('sheetPlace')) $('sheetPlace').hidden = true; }
+
+  function nearestBeachTo(lat, lon) {
+    var best = null, bd = 9e9;
+    for (var i = 0; i < BEACHES.length; i++) {
+      var d = haversine({ lat: lat, lon: lon }, BEACHES[i]);
+      if (d < bd) { bd = d; best = BEACHES[i]; }
+    }
+    return best ? { beach: best, dist: bd } : null;
+  }
+  function nearestStationTo(lat, lon) {
+    var best = null, bd = 9e9;
+    var list = window.STATIONS || [];
+    for (var i = 0; i < list.length; i++) {
+      var d = haversine({ lat: lat, lon: lon }, list[i]);
+      if (d < bd) { bd = d; best = list[i]; }
+    }
+    return { station: best, dist: bd };
+  }
 
   function selectStation(code) {
     if (!STATION_MAP[code]) return;
-    state.code = code;
-    storeSet(K_STATION, code);
+    applyPlace(stationPlace(code), STATION_MAP[code].name + ' 관측소로 바꿨어요');
+  }
+
+  function selectBeach(id) {
+    var b = BEACH_MAP[id];
+    if (!b) return;
+    applyPlace(beachPlace(b), b.name + ' 물때를 불러올게요');
+  }
+
+  function renderPlaceLoading() {
+    if ($('curLevel')) $('curLevel').textContent = '…';
+    if ($('nextEvent')) $('nextEvent').textContent = '조석 정보를 불러오는 중…';
+    if ($('heroSrc')) $('heroSrc').hidden = true;
+    if ($('eventList')) $('eventList').innerHTML = '<div class="loading-row">불러오는 중…</div>';
+  }
+
+  function applyPlace(p, msg) {
+    if (!p) return;
+    state.place = p;
+    state.code = p.code || state.code;
+    storeSet(K_STATION, state.code);
+    storeSet(K_PLACE, {
+      type: p.type, id: p.id || '', code: p.code || '', name: p.name,
+      lat: p.lat, lon: p.lon, sido: p.sido || '', region: p.region || ''
+    });
     closeSheet();
     renderStationHeader();
+    renderPlaceLoading();
     state.ar.calLevelCm = null;
-    state.ar.calOffset = storeGet(K_CAL + code, 0) || 0;
+    state.ar.calOffset = storeGet(K_CAL + state.code, 0) || 0;
     state.cal.ranges = {};
     state.ar.day = null;
     reloadDay();
     if (state.ar.dateKey !== dateKey(new Date())) setArDate(state.ar.dateKey);
     if (state.tab === 'cal') renderCalendar();
-    toast(STATION_MAP[code].name + ' 관측소로 바꿨어요');
+    if (msg) toast(msg);
   }
 
-  function toggleFav(code) {
-    var i = state.favs.indexOf(code);
+  function useMyLocation() {
+    if (!navigator.geolocation) { toast('이 기기에서는 위치를 쓸 수 없어요'); return; }
+    var btn = $('btnMyTide');
+    if (btn) btn.classList.add('is-loading');
+    navigator.geolocation.getCurrentPosition(function (pos) {
+      if (btn) btn.classList.remove('is-loading');
+      var lat = pos.coords.latitude, lon = pos.coords.longitude;
+      geoPos = { lat: lat, lon: lon };
+      var nb = nearestBeachTo(lat, lon);
+      var ns = nearestStationTo(lat, lon);
+      var name = '내 위치';
+      if (nb && nb.dist <= 3) name = nb.beach.name + ' 인근';
+      else if (ns && ns.dist <= 15) name = ns.station.name + ' 인근';
+      applyPlace({
+        type: 'gps', name: name, code: ns.station.code,
+        lat: lat, lon: lon
+      }, '내 위치의 정밀 물때를 확인하고 있어요');
+    }, function () {
+      if (btn) btn.classList.remove('is-loading');
+      toast('위치를 가져오지 못했어요. 권한을 확인해 주세요.');
+    }, { enableHighAccuracy: true, timeout: 9000, maximumAge: 60000 });
+  }
+
+  function toggleFav(key) {
+    if (!key) { toast('내 위치는 즐겨찾기에 담을 수 없어요'); return; }
+    var i = state.favs.indexOf(key);
     if (i >= 0) { state.favs.splice(i, 1); toast('즐겨찾기에서 뺐어요'); }
-    else { state.favs.push(code); toast('즐겨찾기에 추가했어요 ★'); }
+    else { state.favs.push(key); toast('즐겨찾기에 추가했어요 ★'); }
     storeSet(K_FAVS, state.favs);
     renderStationHeader();
     renderFavs();
-    renderStationList($('stationSearch').value);
+    if ($('placeSearch')) renderPlaceList($('placeSearch').value);
+  }
+
+  function favItem(key) {
+    if (key.indexOf('B:') === 0) {
+      var b = BEACH_MAP[key.slice(2)];
+      if (!b) return null;
+      return { key: key, name: b.name, sub: (b.sido ? b.sido + ' · ' : '') + '해수욕장', ico: '🏖️',
+        on: state.place && state.place.type === 'beach' && state.place.id === b.id };
+    }
+    var s = STATION_MAP[key];
+    if (!s) return null;
+    return { key: key, name: s.name, sub: s.region + ' · 관측소', ico: '📡',
+      on: state.place && state.place.type === 'station' && state.place.code === s.code };
   }
 
   function renderFavs() {
     var box = $('favList');
-    if (!state.favs.length) {
+    if (!box) return;
+    var list = state.favs.map(favItem).filter(function (x) { return !!x; });
+    if (!list.length) {
       box.innerHTML = '';
       $('favEmpty').hidden = false;
       return;
     }
     $('favEmpty').hidden = true;
     var html = '';
-    state.favs.forEach(function (code) {
-      var s = STATION_MAP[code];
-      if (!s) return;
-      html += '<div class="fav-item' + (code === state.code ? ' is-active' : '') + '" data-code="' + code + '">' +
-        '<span class="fv-star">★</span>' +
-        '<span><span class="fv-name">' + s.name + '</span><br><span class="fv-region">' + s.region + '</span></span>' +
-        '<button class="fv-del" data-del="' + code + '" aria-label="삭제">✕</button>' +
+    list.forEach(function (f) {
+      html += '<div class="fav-item' + (f.on ? ' is-active' : '') + '" data-fav-key="' + f.key + '">' +
+        '<span class="fv-star">' + f.ico + '</span>' +
+        '<span><span class="fv-name">' + f.name + '</span><br><span class="fv-region">' + f.sub + '</span></span>' +
+        '<button class="fv-del" data-del="' + f.key + '" aria-label="삭제">✕</button>' +
         '</div>';
     });
     box.innerHTML = html;
@@ -2617,7 +3138,9 @@
           toggleFav(delBtn.getAttribute('data-del'));
           return;
         }
-        selectStation(ev.currentTarget.getAttribute('data-code'));
+        var key = ev.currentTarget.getAttribute('data-fav-key');
+        if (key.indexOf('B:') === 0) selectBeach(key.slice(2));
+        else selectStation(key);
       });
     }
   }
@@ -2627,14 +3150,14 @@
   var loadSeq = 0;
   function reloadDay(force) {
     var seq = ++loadSeq;
-    if (force) loadMarine(state.code, true);
+    if (force) loadMarine(true);
     var dk = dateKey(new Date());
     state.ar.dateKey = state.ar.dateKey && state.ar.dateKey !== dk ? state.ar.dateKey : dk;
     if (!state.day) {
       $('curLevel').textContent = '…';
     }
     var prevDay = state.day;
-    loadDay(state.code, dk, force).then(function (day) {
+    loadDayForPlace(dk, force).then(function (day) {
       if (seq !== loadSeq) return;
       state.day = day;
       if (state.ar.dateKey === dk) state.ar.day = day;
@@ -3117,17 +3640,21 @@
     }
 
     $('btnStation').addEventListener('click', openSheet);
-    $('btnFav').addEventListener('click', function () { toggleFav(state.code); });
-    $('btnFavCal').addEventListener('click', function () { toggleFav(state.code); });
+    if ($('btnMyTide')) $('btnMyTide').addEventListener('click', useMyLocation);
+    if ($('btnPlaceSearch')) $('btnPlaceSearch').addEventListener('click', openSheet);
+    $('btnFav').addEventListener('click', function () { toggleFav(placeKey()); });
+    $('btnFavCal').addEventListener('click', function () { toggleFav(placeKey()); });
     $('btnFavAdd').addEventListener('click', openSheet);
     $('btnRefresh').addEventListener('click', function () {
       toast('최신 예보로 새로고침 중…');
       reloadDay(true);
     });
 
-    $('stationSearch').addEventListener('input', function (ev) {
-      renderStationList(ev.target.value);
-    });
+    if ($('placeSearch')) {
+      $('placeSearch').addEventListener('input', function (ev) {
+        renderPlaceList(ev.target.value);
+      });
+    }
 
     $('btnNearest').addEventListener('click', function () {
       if (!navigator.geolocation) { toast('이 기기에서는 위치를 쓸 수 없어요'); return; }
@@ -3135,30 +3662,40 @@
       btnLabel.textContent = '위치 확인 중…';
       navigator.geolocation.getCurrentPosition(function (pos) {
         geoPos = { lat: pos.coords.latitude, lon: pos.coords.longitude };
-        var sorted = (window.STATIONS || []).slice().sort(function (a, b) {
+        var nb = nearestBeachTo(geoPos.lat, geoPos.lon);
+        var nsList = (window.STATIONS || []).slice().sort(function (a, b) {
           return haversine(geoPos, a) - haversine(geoPos, b);
-        });
-        var near = sorted.slice(0, 3);
+        }).slice(0, 3);
+        var html = '';
+        if (nb) {
+          html += '<div class="nearest-row">가장 가까운 해수욕장</div>' +
+            '<div class="place-row" data-kind="beach" data-id="' + nb.beach.id + '">' +
+            '<span class="pr-ico">🏖️</span><span class="pr-main"><span class="pr-name">' + nb.beach.name + '</span>' +
+            '<span class="pr-sub">' + (nb.beach.sido ? nb.beach.sido + ' · ' : '') + nb.beach.region + '</span></span>' +
+            '<span class="pr-dist">' + fmtDist(nb.dist) + '</span></div>';
+        }
+        html += '<div class="nearest-row">가까운 관측소</div>' + nsList.map(function (s) {
+          var dist = haversine(geoPos, s);
+          return '<div class="place-row" data-kind="station" data-code="' + s.code + '">' +
+            '<span class="pr-ico">📡</span><span class="pr-main"><span class="pr-name">' + s.name + '</span>' +
+            '<span class="pr-sub">' + (s.alias || s.region) + '</span></span>' +
+            '<span class="pr-dist">' + fmtDist(dist) + '</span></div>';
+        }).join('');
         $('nearestBox').hidden = false;
-        $('nearestBox').innerHTML = '<div class="nearest-row">내 위치에서 가장 가까운 관측소</div>' +
-          near.map(function (s) {
-            var dist = haversine(geoPos, s);
-            return '<button class="station-row' + (s.code === state.code ? ' is-active' : '') + '" data-code="' + s.code + '">' +
-              '<span class="sr-star">◎</span><span><span class="sr-name">' + s.name + '</span><br>' +
-              '<span class="sr-alias">' + s.alias + '</span></span>' +
-              '<span class="sr-dist">' + (dist < 10 ? dist.toFixed(1) : Math.round(dist)) + ' km</span></button>';
-          }).join('');
-        var rows = $('nearestBox').querySelectorAll('.station-row');
+        $('nearestBox').innerHTML = html;
+        var rows = $('nearestBox').querySelectorAll('.place-row');
         for (var k = 0; k < rows.length; k++) {
           rows[k].addEventListener('click', function (ev) {
-            selectStation(ev.currentTarget.getAttribute('data-code'));
+            var el = ev.currentTarget;
+            if (el.getAttribute('data-kind') === 'beach') selectBeach(el.getAttribute('data-id'));
+            else selectStation(el.getAttribute('data-code'));
           });
         }
-        renderStationList($('stationSearch').value);
-        btnLabel.textContent = '내 위치에서 가까운 관측소';
+        renderPlaceList($('placeSearch') ? $('placeSearch').value : '');
+        btnLabel.textContent = '내 위치에서 가까운 곳';
       }, function () {
         toast('위치를 가져오지 못했어요. 권한을 확인해 주세요.');
-        btnLabel.textContent = '내 위치에서 가까운 관측소';
+        btnLabel.textContent = '내 위치에서 가까운 곳';
       }, { enableHighAccuracy: true, timeout: 9000, maximumAge: 60000 });
     });
 
