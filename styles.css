@@ -1000,6 +1000,36 @@ input { font-family: inherit; }
   box-shadow: 0 -20px 60px -20px #000;
 }
 .sheet-grab { width: 42px; height: 4px; border-radius: 99px; background: rgba(255,255,255,.2); margin: 4px auto 10px; }
+
+/* ── 해수욕장·관측소 검색 — 위에서 여는 전체 화면 시트 ──────────
+   바닥시트로 두면 휴대폰 키보드가 올라올 때 결과 목록이 키보드에 가린다.
+   위에 붙이고 높이를 visualViewport(--vvh)에 맞춰, 키보드가 올라와도
+   검색창 바로 아래부터 결과가 보이게 한다. */
+.sheet-top { align-items: stretch; top: var(--vvt, 0px); bottom: auto; height: var(--vvh, 100dvh); }
+.sheet-top .sheet-panel {
+  height: 100%; max-height: none;
+  border-radius: 0 0 22px 22px;
+  border-top: 0; border-bottom: 1px solid var(--line-2);
+  padding: calc(10px + var(--safe-t)) 16px calc(12px + var(--safe-b));
+  animation: slideDown .24s cubic-bezier(.22,.9,.3,1);
+  box-shadow: 0 24px 60px -24px #000;
+}
+.sheet-top .sheet-grab { display: none; }
+.sheet-top .sheet-head { padding-bottom: 2px; gap: 8px; }
+.sheet-head-actions { display: flex; align-items: center; gap: 6px; }
+.btn-near {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 32px; padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line-2);
+  background: rgba(255,255,255,.05);
+  color: var(--cyan);
+  font-size: 12.5px; font-weight: 800;
+  white-space: nowrap;
+}
+.btn-near .ico { width: 14px; height: 14px; }
+.sheet-top .search-box { margin-top: 10px; }
+.sheet-top .place-list { margin-top: 6px; }
 .sheet-head { display: flex; align-items: center; justify-content: space-between; }
 .sheet-head h2 { font-size: 17px; font-weight: 800; }
 .sheet-close { width: 32px; height: 32px; border-radius: 10px; border: 0; background: rgba(255,255,255,.07); color: var(--muted); font-size: 13px; }
@@ -1301,6 +1331,7 @@ input { font-family: inherit; }
 
 @keyframes fadeIn { from { opacity: 0 } to { opacity: 1 } }
 @keyframes slideUp { from { transform: translateY(24px); opacity: .6 } to { transform: none; opacity: 1 } }
+@keyframes slideDown { from { transform: translateY(-24px); opacity: .6 } to { transform: none; opacity: 1 } }
 
 /* ── wide screens ──────────────────────────────────── */
 @media (min-width: 720px) {
