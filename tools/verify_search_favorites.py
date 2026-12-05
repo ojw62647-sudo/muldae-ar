@@ -70,6 +70,25 @@ def main():
         shot = os.path.join(SHOTS, "search-favorites-top-390.png")
         page.screenshot(path=shot)
 
+        # 검색어로 좁혔을 때도 맞는 즐겨찾기만 맨 위에
+        page.fill("#placeSearch", "을왕")
+        page.wait_for_timeout(400)
+        query = page.evaluate("""() => {
+            const box = document.getElementById('placeList');
+            return { heads: [...box.querySelectorAll('.region-head')].map(h => h.textContent.replace(/\\s+/g,' ').trim()),
+                     rows: [...box.querySelectorAll('.place-row .pr-name')].slice(0, 3).map(x => x.textContent) };
+        }""")
+        page.fill("#placeSearch", "")
+        page.wait_for_timeout(300)
+        # 별을 끄면 목록이 바로 새로 그려지는지 (인천 관측소 → 즐겨찾기 1)
+        page.locator("#placeList .place-row .pr-star").first.click()
+        page.wait_for_timeout(400)
+        afterToggle = page.evaluate("""() => ({
+            fav: localStorage.getItem('tidear.favs.v1'),
+            heads: [...document.querySelectorAll('#placeList .region-head')].map(h => h.textContent.replace(/\\s+/g,' ').trim())
+        })""")
+        page.evaluate("""() => { localStorage.setItem('tidear.favs.v1', JSON.stringify(%s)); }""" % json.dumps(FAVS))
+
         # 즐겨찾기가 하나도 없을 때 섹션이 비어 보이지 않는지 (별도 브라우저 문맥)
         ctx2 = b.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2,
                              is_mobile=True, has_touch=True)
@@ -90,6 +109,8 @@ def main():
         page2.evaluate("() => { document.querySelector('.sheet-grab')?.style.setProperty('visibility','hidden'); }")
         page2.wait_for_timeout(150)
         page2.screenshot(path=os.path.join(SHOTS, "search-no-favorites-390.png"))
+        info["query"] = query
+        info["afterToggle"] = afterToggle
         info["zeroFavs"] = zero
         info["errors"] = errs
         info["shot"] = os.path.relpath(shot, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
