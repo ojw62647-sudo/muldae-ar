@@ -3,7 +3,7 @@
 국립해양조사원 **조석예보(고·저조)** 공공데이터로 오늘의 밀물·썰물을 확인하고,
 **카메라 AR**로 "몇 시에 물이 어디까지 들어오는지"를 미리 보는 PWA(설치형 웹앱)입니다.
 
-**▶ 운영 주소: Vercel 배포 후 `https://muldae-ar.vercel.app/`** (폰에서 열고 "홈 화면에 추가" 하면 앱처럼 설치됩니다)
+**▶ 운영 주소: `https://muldae-ar-app.vercel.app/`** (폰에서 열고 "홈 화면에 추가" 하면 앱처럼 설치됩니다)
 
 > GitHub Pages 주소(`https://ojw62647-sudo.github.io/muldae-ar/`)는 정적 미리보기라 중계 서버가 없어
 > 조석 데이터가 나오지 않습니다. 데이터까지 보려면 위 Vercel 주소를 쓰거나, 앱의 '데이터 연결'에서 중계 서버 주소를 지정하세요.
@@ -63,7 +63,7 @@ Vercel 에 이 저장소를 연결하고 환경변수 한 개만 넣으면 `/api
 2. Framework Preset: **Other** (그대로 두면 됨) → **Environment Variables**
    - Name: `DATA_GO_KR_API_KEY`
    - Value: 공공데이터포털에서 발급받은 일반 인증키
-3. **Deploy** → 나오는 주소(`https://muldae-ar.vercel.app` 등)를 앱 주소로 사용
+3. **Deploy** → 나오는 주소(`https://muldae-ar-app.vercel.app` 등)를 앱 주소로 사용
 
 중계 서버가 없는 정적 호스팅(GitHub Pages 등)에서도 쓸 수 있습니다.
 앱의 **달력·즐겨찾기 탭 → 데이터 연결** 에 중계 서버 주소를 넣거나,
@@ -110,8 +110,8 @@ screens/                   실제 화면 캡처
 # 정적 미리보기(GitHub Pages) — 중계 서버가 없어 데이터는 안 나옴
 https://ojw62647-sudo.github.io/muldae-ar/
 
-# 데이터까지 동작하는 운영 주소: Vercel (위 '중계 서버(Vercel) 설정' 참고)
-#   예) https://muldae-ar.vercel.app/
+# 데이터까지 동작하는 운영 주소: Vercel
+#   https://muldae-ar-app.vercel.app/
 
 # 다른 곳에 배포하려면
 Settings → Pages → Branch: main / (root)
@@ -121,6 +121,29 @@ Settings → Pages → Branch: main / (root)
 
 `index.html` 이 저장소 루트에 있으므로 `https://<user>.github.io/muldae-ar/` 로 열립니다.
 모든 경로가 상대경로(`./`)라 하위 경로 호스팅에서도 그대로 동작합니다.
+
+## 플레이 스토어 출시 준비
+
+앱 이름 **물때랑**으로 구글 플레이에 올리기 위한 파일이 `playstore/` 에 모여 있습니다.
+
+| 경로 | 내용 |
+|---|---|
+| `privacy.html` | 개인정보처리방침 (공개: https://muldae-ar-app.vercel.app/privacy.html) |
+| `.well-known/assetlinks.json` | TWA 주소창 제거용 Digital Asset Links (업로드 키 SHA-256 포함) |
+| `playstore/twa/` | TWA 안드로이드 프로젝트 (`kr.fixerlocation.muldaerang`, targetSdk 36) |
+| `playstore/build-output/` | 빌드 결과물 — `muldaerang-1.0.0-release.aab`, 설치용 `muldaerang-1.0.0-universal.apk` (git 제외) |
+| `playstore/store-listing.md` | 스토어 문구·카테고리·데이터 보안 답변 가이드 |
+| `playstore/release-guide.md` | D-U-N-S 발급부터 Play Console 업로드까지 순서 |
+| `playstore/screenshots/`, `playstore/feature-graphic-1024x500.png`, `playstore/icon-512.png` | 스토어 자산 |
+| `playstore/KEYSTORE-README.md` | 업로드 키 정보 (git 제외 — 절대 공개하지 말 것) |
+
+```bash
+# 1) 스토어 자산 다시 만들기(스크린샷·피처 그래픽)
+python3 tools/build_store_assets.py
+
+# 2) .aab 다시 빌드 (JDK 17 + Android SDK 36 + Gradle 8.13 필요)
+cd playstore/twa && gradle --no-daemon bundleRelease
+```
 
 ## 화면
 
